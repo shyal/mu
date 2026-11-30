@@ -186,8 +186,26 @@ class Canon(ast.NodeTransformer):
     back as range(len(xs)), the list a fold hands to sum, max or min
     where the Python passed a generator, and the three spellings of a key
     that indexes (`_by(xs)`, `xs.__getitem__`, `lambda i: xs[i]`), which
-    mu writes as `by=xs`, and the name of a comprehension's one variable,
-    which `sum f in xs` writes back as `_`."""
+    mu writes as `by=xs`, the name of a comprehension's one variable,
+    which `sum f in xs` writes back as `_`, and the Rec that mu puts
+    around a dict it makes: Rec() is {}, Rec({...}) is {...}, Rec(a=1) is
+    dict(a=1)."""
+
+    @staticmethod
+    def unrec(node):
+        """A Rec(...) call as the dict Python writes."""
+        if call_name(node) != "Rec":
+            return node
+        if not node.args and not node.keywords:
+            return ast.Dict([], [])
+        if (
+            len(node.args) == 1
+            and not node.keywords
+            and isinstance(node.args[0], (ast.Dict, ast.DictComp))
+        ):
+            return node.args[0]
+        node.func = ast.Name("dict", ast.Load())
+        return node
 
     @staticmethod
     def item_named_(node):
@@ -262,6 +280,8 @@ class Canon(ast.NodeTransformer):
             node.ctx = ast.Load()
         if isinstance(node, (ast.GeneratorExp, ast.ListComp)):
             node = self.item_named_(node)
+        if isinstance(node, ast.Call):
+            node = self.unrec(node)
         if isinstance(node, ast.Call):
             node.keywords.sort(key=lambda k: k.arg or "")
             if call_name(node) == "range" and len(node.args) == 1:
@@ -993,7 +1013,8 @@ class Printer:
             memo = self.memo(fn, ind)
             if memo:
                 return above + memo
-        ret = mu_type(fn.returns) if typed else None
+        quoted = isinstance(fn.returns, ast.Constant)  # not defined yet, as for a parameter
+        ret = mu_type(fn.returns) if typed and not quoted else None
         if cached:  # a body the case form cannot say: memo's block form
             head, ret = f"{pad}memo {fn.name}({self.params(fn, False)})", None
         else:
@@ -1160,9 +1181,15 @@ def mu_calls():
     }  # fmt: skip
 
 
+# names that Python may bind and mu reads as its own: a memo, the block
+# lambda's mu, the constants none, true and false, the extends of a class
+MU_WORDS = {"memo", "mu", "none", "true", "false", "extends"}
+
+
 def rename_helper_clashes(fn):
     """A name the solution binds that mu also calls, such as a list called
-    cells next to a cells(...) the idioms wrote, is renamed: cells_."""
+    cells next to a cells(...) the idioms wrote, is renamed: cells_. So is a
+    name that mu reads as its own word, memo: memo_."""
     bound = (
         mu_bound(fn)
         | {n.name for n in ast.walk(fn) if isinstance(n, ast.FunctionDef)}
@@ -1176,7 +1203,7 @@ def rename_helper_clashes(fn):
         for n in ast.walk(fn)
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
     }
-    for name in sorted(bound & mu_calls() & called):
+    for name in sorted(bound & mu_calls() & called | bound & MU_WORDS):
         new = name + "_"
         for n in ast.walk(fn):
             if isinstance(n, ast.Name) and n.id == name and not getattr(n, "mu", False):

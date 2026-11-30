@@ -154,7 +154,7 @@ def show(v):
 
 
 def on_big_stack(fn):
-    """Run fn on a 256 MB stack; ctrl-C interrupts it."""
+    """Run fn on a 1 GB stack; ctrl-C interrupts it."""
     box = {}
 
     def target():
@@ -163,7 +163,7 @@ def on_big_stack(fn):
         except BaseException as e:
             box["error"] = e
 
-    threading.stack_size(1 << 28)
+    threading.stack_size(1 << 30)
     t = threading.Thread(target=target, daemon=True)
     t.start()
     while t.is_alive():

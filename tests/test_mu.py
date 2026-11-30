@@ -33,6 +33,19 @@ def test_errors(src, message):
         transpile(src)
 
 
+@pytest.mark.parametrize(
+    "src, line",
+    [
+        ("x = 1\nprint(list(0..x\n", 2),
+        ("x = [1,\n\n", 1),
+        ("def f(x)\n  return (x\n", 2),
+    ],
+)
+def test_the_end_of_the_file_is_on_its_last_line(src, line):
+    with pytest.raises(MuError, match=f"^line {line}: "):
+        transpile(src)
+
+
 def test_ret_names_the_return_value():
     src = (
         "def decode(encoded: [int], first: int) -> [int]\n"
@@ -170,12 +183,69 @@ def test_a_default_dict_updates_each_key_in_place():
     assert run_f(src, [(1, {2}), (1, {3})]) == {1: {2, 3}}
 
 
+
+def test_a_default_dict_stores_each_value():
+    src = "def f(xs: [int]) -> dict\n  {:int: x % 3 = x for x in xs}\n"
+    assert "_stored(defaultdict(int), ((x % 3, x) for x in xs))" in transpile(src)
+    assert run_f(src, [1, 2, 4]) == {1: 4, 2: 2}
+    assert fmt(src) == src
+
+
+def test_a_default_dict_fill_reads_the_name_it_is_assigned_to():
+    src = (
+        "def f(arr: [int]) -> int\n"
+        "  D = {:int: a = max(D[a - 1] + 1, D[a]) for a in arr}\n"
+        "  max(D.values())\n"
+    )
+    assert "D = _stored(pairs=((a, max(D[a - 1] + 1, D[a])) for a in arr), d=(D := defaultdict(int)))" in transpile(src)
+    assert run_f(src, [3, 4, -1, 5, 0, 4, 1, 5, 6]) == 4
+    assert fmt(src) == src
+    src = "def f(arr: [int]) -> dict\n  D = {:int: a += D[a - 1] + 1 for a in arr}\n  D\n"
+    assert "d=(D := defaultdict(int)), op=iadd)" in transpile(src)
+    assert run_f(src, [1, 2, 2]) == {0: 0, 1: 1, 2: 4}
+    src = "def f(xs: [int]) -> dict\n  D = {:list: x <- len(D) for x in xs}\n  D\n"
+    assert run_f(src, [5, 5, 6]) == {5: [0, 1], 6: [1]}
+    src = (
+        "def f(arr: [int]) -> int\n"
+        "  max(D.values()) = D = {:int: a = max(D[a - 1] + 1, D[a]) for a in arr}\n"
+    )
+    assert "d=(D := defaultdict(int)))" in transpile(src)
+    assert run_f(src, [3, 4, -1, 5, 0, 4, 1, 5, 6]) == 4
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "  D = ({:int: a = D[a - 1] + 1 for a in arr})\n",
+        "  D: dict = {:int: a = D[a - 1] + 1 for a in arr}\n",
+    ],
+)
+def test_a_fill_in_brackets_or_with_a_type_reads_the_name_too(line):
+    src = "def f(arr: [int]) -> int\n" + line + "  max(D.values())\n"
+    assert run_f(src, [3, 4, 5]) == 3
+
+
+def test_the_iterable_of_a_fill_reads_the_dict_from_before_the_line():
+    src = "def f(cnt: dict) -> dict\n  cnt = {:int: x += 1 for x in cnt}\n  cnt\n"
+    assert run_f(src, {1: 2, 3: 4}) == {1: 1, 3: 1}
+    src = "def f(dp: dict) -> dict\n  dp = {:int: k + 10 = v for k, v in dp.items()}\n  dp\n"
+    assert run_f(src, {1: 5, 2: 7}) == {11: 5, 12: 7}
+    src = "def f(D: dict) -> dict\n  D = {:list: k <- len(D) for k in D}\n  D\n"
+    assert run_f(src, {"a": 0, "b": 0}) == {"a": [0], "b": [1]}
+
+
+def test_a_default_dict_fill_binds_no_name_it_does_not_read():
+    src = "def f(s: str) -> dict\n  C = {:int: c += 1 for c in s}\n  C\n"
+    assert "C = _updated(defaultdict(int), " in transpile(src)
+    src = "def f(s: str) -> list\n  C = list({:int: c = C for c in s})\n  C\n"
+    assert ":=" not in transpile(src)
+
 @pytest.mark.parametrize(
     "body, message",
     [
         ("{:list: v <- 1}", "expected 'for' after v <- 1"),
-        ("{:list: v for v in s}", "expected <- or an operator like \\+=, got 'for'"),
-        ("{:list: v = 1 for v in s}", "expected <- or an operator like \\+=, got '='"),
+        ("{:list: v for v in s}", "expected <-, = or an operator like \\+=, got 'for'"),
+        ("{:list: v: 1 for v in s}", "expected <-, = or an operator like \\+=, got ':'"),
     ],
 )
 def test_a_collecting_default_dict_says_what_is_missing(body, message):
@@ -2408,3 +2478,146 @@ def test_a_colon_call_takes_the_target_as_its_first_argument(line, python):
 def test_a_colon_call_needs_one_target_that_nothing_rebinds(line, message):
     with pytest.raises(MuError, match=message):
         transpile(line + "\n")
+
+
+def test_a_guard_on_a_parameter_of_a_block_lambda():
+    src = (
+        "def rolls(n: int, k: int, target: int) -> int\n"
+        "  memo {\n"
+        "    (n > 0! int(t == target), t) ->\n"
+        "      sum for j in 1..k: mu(n - 1, t + j)\n"
+        "  }(n, 0) % 1_000_000_007\n"
+        "\n"
+        "def knapsack(weights: [int], values: [int], capacity: int) -> int\n"
+        "  memo {(cap >= 0! -inf, i < len weights! 0) ->\n"
+        "    skip = mu(cap, i + 1)\n"
+        "    take = values[i] + mu(cap - weights[i], i + 1)\n"
+        "    max(skip, take)\n"
+        "  }(capacity, 0)\n"
+    )
+    out = transpile(src)
+    assert (
+        "        def _mu1(n, t):\n"
+        "            if not (n > 0):\n"
+        "                return int(t == target)\n"
+    ) in out
+    assert (
+        "        def _mu2(cap, i):\n"
+        "            if not (cap >= 0):\n"
+        "                return -inf\n"
+        "            if not (i < len(weights)):\n"
+        "                return 0\n"
+    ) in out
+    ns: dict = {}
+    exec(out, ns)
+    assert ns["rolls"](1, 6, 3) == 1
+    assert ns["rolls"](2, 6, 7) == 6
+    assert ns["rolls"](30, 30, 500) == 222616187
+    assert ns["knapsack"]([1, 3, 4, 5], [1, 4, 5, 7], 7) == 9
+    assert ns["knapsack"]([5], [10], 4) == 0
+    assert fmt(src) == src
+
+
+def test_a_guard_on_a_parameter_is_checked_before_a_guard_in_the_head():
+    src = (
+        "def decode(s: str) -> int\n"
+        "  n = len s\n"
+        "  memo {(i < n! 1) -> s[i] == '0': 0\n"
+        "    mu(i + 1) + (10 <= int(s[i:i + 2]) <= 26 ? mu(i + 2) : 0)\n"
+        "  }(0)\n"
+        "\n"
+        "def decode2(s: str) -> int\n"
+        "  memo {i < len s! 1 -> s[i] == '0': 0\n"
+        "                     -> i == len(s) - 1: 1\n"
+        "    mu(i + 1) + (10 <= int(s[i:i + 2]) <= 26 ? mu(i + 2) : 0)\n"
+        "  }(0)\n"
+    )
+    out = transpile(src)
+    assert (
+        "        def _mu1(i):\n"
+        "            if not (i < n):\n"
+        "                return 1\n"
+        "            if s[i] == '0':\n"
+        "                return 0\n"
+    ) in out
+    ns: dict = {}
+    exec(out, ns)
+    for name in "decode", "decode2":
+        got = [ns[name](s) for s in ["2", "12", "226", "06", "1262", "10", ""]]
+        assert got == [1, 2, 3, 0, 3, 1, 1]
+    assert fmt(src) == src
+
+
+def test_a_guard_on_a_parameter_of_a_def_and_of_a_memo():
+    src = (
+        "def depth(node! 0)\n"
+        "  1 + max(depth(node.left), depth(node.right))\n"
+        "\n"
+        "def fib(k > 1! k) -> int\n"
+        "  fib(k - 1) + fib(k - 2)\n"
+        "\n"
+        "def climb(n: int) -> int\n"
+        "  memo f(i < n! int(i == n))\n"
+        "    f(i + 1) + f(i + 2)\n"
+        "  f(0)\n"
+        "\n"
+        "def inside(grid, 0 <= r < len grid! false, 0 <= c < len grid[0]! false) -> bool\n"
+        "  grid[r][c] == 1\n"
+        "\n"
+        "one = {x > 0! 0 -> 1}\n"
+    )
+    out = transpile(src)
+    assert "def depth(node):\n    if not node:\n        return 0\n" in out
+    assert "def fib(k) -> int:\n    if not (k > 1):\n        return k\n" in out
+    ns: dict = {}
+    exec(out, ns)
+
+    class Node:
+        def __init__(self, left=None, right=None):
+            self.left, self.right = left, right
+
+    assert ns["depth"](Node(Node(), Node(Node()))) == 3
+    assert ns["fib"](10) == 55
+    assert ns["climb"](30) == 1346269
+    assert ns["inside"]([[0, 1]], 0, 1) is True
+    assert ns["inside"]([[0, 1]], 0, 2) is False
+    assert ns["inside"]([[0, 1]], -1, 0) is False
+    assert [ns["one"](x) for x in (-1, 0, 2)] == [0, 0, 1]
+    assert fmt(src) == src
+
+
+def test_the_parameter_of_a_guard_is_the_first_name_that_is_not_a_builtin():
+    src = (
+        "n = 3\n"
+        "def f(len xs >= n! 0, n > 0! 1)\n"
+        "  2\n"
+    )
+    out = transpile(src)
+    assert "def f(xs, n):" in out
+    ns: dict = {}
+    exec(out, ns)
+    assert ns["f"]([1], 5) == 0
+    assert ns["f"]([1, 2, 3, 4, 5, 6], 0) == 1
+    assert ns["f"]([1, 2, 3], 3) == 2
+
+
+@pytest.mark.parametrize(
+    "src, message",
+    [
+        ("def f(n > 0 ! 1)\n  n\n", "no space before the `!`, one space after it"),
+        ("def f(n > 0!1)\n  n\n", "no space before the `!`, one space after it"),
+        ("def f(n > 0! )\n  n\n", "a guard on a parameter needs a value"),
+        ("def f(1 > 0! 1)\n  2\n", "names the parameter"),
+        ("def f(n > 0! 1, n < 9! 2)\n  n\n", "n is a parameter already"),
+        ("memo f(n > 0! 1) =\n  | n == 1 -> 1\n  | -> 2\n", "takes no guards on its parameters"),
+    ],
+)
+def test_a_guard_on_a_parameter_refuses(src, message):
+    with pytest.raises(MuError, match=message):
+        transpile(src)
+
+
+def test_not_equal_is_no_guard_on_a_parameter():
+    src = "def f(a, b)\n  a != b\n"
+    assert run_f(src, 1, 2) is True
+    assert fmt(src) == src

@@ -28,7 +28,7 @@ import textwrap
 from pathlib import Path
 from typing import NamedTuple, Optional
 
-VERSION = "0.21"
+VERSION = "0.22"
 
 KEYWORDS = {"from", "in", "not", "and", "or", "if", "else", "is", "as"}
 # names that stay Python's `is`, the identity test, on the right of `is`
@@ -82,7 +82,7 @@ TOKEN = re.compile(
     r"|(?P<str>[fFrRbB]{0,2}'[^'\n]*'|[fFrRbB]{0,2}\"[^\"\n]*\")"
     r"|(?P<name>[A-Za-z_]\w*)"
     r"|(?P<op>\.{4,}|\.\.\.|\.\.<|\.\.|->|<-|//=|<<=|>>=|\*\*=|==|!=|<=|>=|\+=|-=|\*=|/=|%=|&=|\|=|\^=|@=|:="
-    r"|<<|>>|//|\*\*|[-+*/%<>=()\[\]{},:|.&^~?@])"
+    r"|<<|>>|//|\*\*|[-+*/%<>=()\[\]{},:|.&^~?@!])"
 )
 
 
@@ -135,18 +135,51 @@ BLANK = re.compile(r"\s*(?:#.*)?$")  # nothing, or a comment
 HEAD_START = re.compile(rf"\s*{HEAD}")  # a head, and more on its line
 
 
+def bang_head(line, pos):
+    """Where the head of a block lambda ends, just past its `->`, when a
+    parameter of the head has a guard: `(c! v, p) ->` or `c! v ->`. None
+    for any other text."""
+    depth, bang = 0, False
+    at = 1 if line[pos:].lstrip().startswith("(") else 0  # the depth of the parameters
+    while pos < len(line):
+        m = TOKEN.match(line, pos)
+        if not m or m.lastgroup == "comment":
+            return None
+        pos, val = m.end(), m.group()
+        if m.lastgroup != "op":
+            continue
+        if val in ("(", "[", "{"):
+            depth += 1
+        elif val in (")", "]", "}"):
+            depth -= 1
+            if depth < 0:
+                return None
+        elif val == "!" and depth == at:
+            bang = True
+        elif val == "->" and depth == 0:
+            return pos if bang else None
+    return None
+
+
+def bang_line(line, pos):
+    """Whether line[pos:] is a head with a guard on a parameter, and
+    nothing after its `->`."""
+    end = bang_head(line, pos)
+    return end is not None and bool(BLANK.match(line, end))
+
+
 def opens_block(line, pos, lines, k):
     """Whether the `{` just read at line[pos - 1] opens a block: the lambda
     head ends its line, `{p ->` or `{p -> guard: value`, or the `{` ends
     the line and the next line of code is the head."""
-    if BLOCK_HEAD.match(line, pos) or guard_head(lines, k, pos):
+    if BLOCK_HEAD.match(line, pos) or bang_line(line, pos) or guard_head(lines, k, pos):
         return True
     if not BLANK.match(line, pos):
         return False
     for j in range(k + 1, len(lines)):
         nxt = lines[j]
         if nxt.strip() and not nxt.lstrip().startswith("#"):
-            return bool(HEAD_LINE.match(nxt)) or guard_head(lines, j, 0)
+            return bool(HEAD_LINE.match(nxt)) or bang_line(nxt, 0) or guard_head(lines, j, 0)
     return False
 
 
@@ -190,7 +223,8 @@ def guard_head(lines, k, pos):
     """Whether lines[k][pos:] is the head of a block lambda with a guard,
     `p -> guard: value`, and the body is under it."""
     m = HEAD_START.match(lines[k], pos)
-    return bool(m) and guard_colon(lines[k], m.end()) and deeper_next(lines, k)
+    end = m.end() if m else bang_head(lines[k], pos)
+    return end is not None and guard_colon(lines[k], end) and deeper_next(lines, k)
 
 
 ALSO = re.compile(r"\s*->")  # a line that starts with `->`
@@ -327,6 +361,11 @@ def tokenize(src, primes=frozenset()):
                 continue
             val = Col(m.group())
             val.col = start
+            if val == "!" and (line[start - 1 : start].isspace() or line[pos : pos + 1] != " "):
+                raise MuError(
+                    f"line {n}: write a guard on a parameter as `condition! value`:"
+                    " no space before the `!`, one space after it"
+                )
             if val in "([{":
                 if val == "{" and opens_block(line, pos, lines, k):
                     depth = stack.block(line, depth, n)
@@ -340,7 +379,8 @@ def tokenize(src, primes=frozenset()):
             toks.append((kind.upper(), val, n))
         if depth == 0 and toks and toks[-1][0] not in ("NEWLINE", "INDENT", "DEDENT"):
             toks.append(("NEWLINE", "", n))
-    toks += [("DEDENT", "", 0)] * (len(indents) - 1) + [("EOF", "", 0)]
+    end = toks[-1][2] if toks else 1  # the end of the file is on its last line
+    toks += [("DEDENT", "", end)] * (len(indents) - 1) + [("EOF", "", end)]
     return toks
 
 
@@ -357,6 +397,7 @@ class Py(str):
     is_async = False  # the name of an `async def`
     convert = None  # the line after `int(a), b = ...` that converts a
     orparts = None  # (x, d) when the expression is exactly x or d
+    filling = None  # (head, dict, tail) when the expression is exactly {:f: k op v for ...}
     cmpparts: "tuple[str, str, str] | None" = (
         None  # (a, op, b) when the expression is exactly a op b
     )
@@ -461,7 +502,7 @@ RUNTIME = {
         ("import threading",),
         (),
         """def deep(fn):
-    \"\"\"Run fn on a thread with a 256 MB stack, so deep memo recursion fits.\"\"\"
+    \"\"\"Run fn on a thread with a 1 GB stack, so deep memo recursion fits.\"\"\"
     out, err = [], []
 
     def target():
@@ -470,14 +511,14 @@ RUNTIME = {
         except BaseException as e:
             err.append(e)
 
-    threading.stack_size(1 << 28)
+    threading.stack_size(1 << 30)
     t = threading.Thread(target=target)
     t.start()
     t.join()
     if err:
         raise err[0]
     return out[0]""",
-        "Run fn on a thread with a 256 MB stack, so deep memo recursion fits.",
+        "Run fn on a thread with a 1 GB stack, so deep memo recursion fits.",
     ),
     "_by": Helper(
         (),
@@ -525,6 +566,14 @@ RUNTIME = {
         """def _updated(d, pairs, op):
     for k, v in pairs:
         d[k] = op(d[k], v)
+    return d""",
+    ),
+    "_stored": Helper(
+        (),
+        (),
+        """def _stored(d, pairs):
+    for k, v in pairs:
+        d[k] = v
     return d""",
     ),
 }
@@ -1331,6 +1380,7 @@ class Parser:
                 if self.at("="):
                     self.next()
                     val = self.arg() if self.lambda_ahead() else self.exprlist()
+                    val = bound_fill(lhs, val)  # `D: dict = {:int: ... D ...}`
                 self.known[-1] |= targets(lhs)
                 s = ("annassign", lhs, t, val)
             elif self.peek()[1] in AUGMENTED and self.peek()[0] == "OP":
@@ -1350,6 +1400,7 @@ class Parser:
                     if rhs.repeats:
                         raise MuError(f"line {line}: a repeat `x..` cannot be in a chained `=`")
                     lhs, rhs = Py(f"{lhs} = {rhs}"), self.exprlist(repeat=True)
+                    rhs = bound_fill(sides[-1], rhs)
                     if rhs.repeats:
                         raise MuError(f"line {line}: a repeat `x..` cannot be in a chained `=`")
                 if op == "=" and len(sides) == 1:
@@ -1374,7 +1425,9 @@ class Parser:
 
     def right_side(self, lhs, op, line):
         """The right of `lhs op`. After one target and a plain `=`, `:f(y)`
-        in it is `f(lhs, y)`."""
+        in it is `f(lhs, y)`. When the right side is a default dict fill
+        that reads the name it is assigned to, the name is the dict that
+        the fill builds: `D = {:int: a = D[a - 1] + 1 for a in xs}`."""
         held = self.given, self.gave
         self.given, self.gave = lhs if op == "=" and one_target(lhs) else None, False
         try:
@@ -1397,7 +1450,7 @@ class Parser:
                         f"line {line}: `:f(y)` reads {min(again)} of `{lhs}`, and the"
                         f" right side binds {min(again)} again; use another name there"
                     )
-            return rhs
+            return bound_fill(lhs, rhs) if op == "=" else rhs
         finally:
             self.given, self.gave = held
 
@@ -1503,8 +1556,16 @@ class Parser:
         self.expect("def")
         name = Py(self.expect_kind("NAME"))
         self.expect("(")
-        params, keyword_only = [], False
+        params, keyword_only, bangs = [], False, []
         while not self.at(")"):
+            if self.bang_ahead():
+                # `cap >= 0! -inf`: a guard on the parameter
+                p, bang = self.param_guard([q for q, _ in params])
+                params.append((Py(p), None))
+                bangs.append(bang)
+                if not self.at(")"):
+                    self.expect(",")
+                continue
             star = self.next()[1] if self.at("*") or self.at("**") else ""
             if star == "*" and (self.at(",") or self.at(")")):
                 # a bare `*`: the parameters after it are named in the call
@@ -1549,7 +1610,7 @@ class Parser:
                 self.expect(",")
             if ahead:
                 guard = self.guard()
-        body = guarded(guard, self.block())
+        body = guarded(bangs + (guard or []), self.block())
         self.known.pop()
         if len([s for s in body if ret_name([s])]) > 1:
             raise MuError(f"{name} has more than one ret line")
@@ -1594,25 +1655,55 @@ class Parser:
         self.need(helper="deep")
         name = self.expect_kind("NAME")
         self.expect("(")
-        params = []
+        params, types, bangs = [], [], []
         while not self.at(")"):
+            if self.bang_ahead():
+                p, bang = self.param_guard(params)
+                params.append(p)
+                types.append(None)
+                bangs.append(bang)
+                if not self.at(")"):
+                    self.expect(",")
+                continue
             params.append(self.expect_kind("NAME"))
+            t = None
+            if self.at(":"):  # `memo f(i: int)`, as in a def
+                self.next()
+                t = self.type()
+            types.append(t)
             if not self.at(")"):
                 self.expect(",")
         self.expect(")")
         self.known[-1].add(name)
-        if not self.at("="):  # block form: a def, cached
+        if not self.at("="):  # block form: a def, cached, with the head of a def
             self.known.append(set(params))
-            guard = None
+            ret, guard = None, None
             if self.at("->"):
                 self.next()
-                if self.peek()[0] != "NEWLINE":  # a bare `->` ends the head
+                # a bare `->` ends the head: no type and no guard
+                bare = self.peek()[0] == "NEWLINE"
+                ahead = None if bare else self.guard_ahead()
+                if ahead != "guard" and not bare:
+                    ret = self.type()
+                if ahead == "typed":
+                    self.expect(",")
+                if ahead:
                     guard = self.guard()
-            body = guarded(guard, self.block())
+            body = guarded(bangs + (guard or []), self.block())
             self.known.pop()
             if any(ret_name([s]) for s in body):
                 raise MuError(f"memo {name} cannot have a ret line")
-            return ("def", name, [(p, None) for p in params], None, body, "memo")
+            return ("def", name, list(zip(params, types)), ret, body, "memo")
+        if any(types):
+            raise MuError(
+                f"line {self.peek()[2]}: memo {name} with cases takes no types;"
+                " give it a body to type it"
+            )
+        if bangs:
+            raise MuError(
+                f"line {self.peek()[2]}: memo {name} with cases takes no guards"
+                " on its parameters; give it a body"
+            )
         self.expect("=")
         cases = []
         if self.peek()[0] != "NEWLINE":
@@ -1624,6 +1715,64 @@ class Parser:
         cases = self.cases()
         self.expect_kind("DEDENT")
         return ("memo", name, params, cases)
+
+    def bang_ahead(self, k=0):
+        """Whether the parameter that starts k tokens ahead has a guard,
+        `condition! value`: a `!` outside brackets before the `,`, the `)`
+        or the `->` that ends the parameter."""
+        j, depth = self.i + k, 0
+        while True:
+            kind, val = self.toks[j][:2]
+            if kind != "OP":
+                if kind in ("NEWLINE", "INDENT", "DEDENT", "ALSO", "EOF"):
+                    return False
+            elif val in ("(", "[", "{"):
+                depth += 1
+            elif val in (")", "]", "}"):
+                depth -= 1
+                if depth < 0:
+                    return False
+            elif depth == 0 and val in (",", "->"):
+                return False
+            elif depth == 0 and val == "!":
+                return True
+            j += 1
+
+    def param_guard(self, declared):
+        """`condition! value`, a guard on a parameter: the function runs
+        its body when the condition holds, and returns the value when it
+        does not. The parameter is the first name in the condition that is
+        not a builtin or a helper. Returns the parameter and the guard, a
+        statement of the body. declared is the parameters before this
+        one."""
+        line, j, name = self.peek()[2], self.i, None
+        skip = KEYWORDS | set(CONSTANTS) | global_names()
+        while not (self.toks[j][0] == "OP" and self.toks[j][1] == "!"):
+            kind, val = self.toks[j][:2]
+            dotted = j > self.i and self.toks[j - 1][1] == "."
+            if kind == "NAME" and not dotted and val not in skip:
+                name = str(val)
+                break
+            j += 1
+        if name is None:
+            raise MuError(
+                f"line {line}: the condition of a guard on a parameter names the"
+                " parameter: `n > 0! value`"
+            )
+        if name in declared:
+            raise MuError(
+                f"line {line}: {name} is a parameter already; put its second"
+                " guard after the `->`, as `guard: value`"
+            )
+        self.known.append(set(declared) | {name})
+        cond = self.expr()
+        self.expect("!")
+        if self.at(",") or self.at(")") or self.at("->"):
+            raise MuError(f"line {line}: a guard on a parameter needs a value: `condition! value`")
+        val = self.expr()
+        self.known.pop()
+        test = f"not {cond}" if cond == name else f"not ({cond})"
+        return name, ("if", [(Py(test), [("return", val)])], None)
 
     def guard_ahead(self):
         """What follows the `->` of a head, when the head has a guard and
@@ -2341,7 +2490,10 @@ class Parser:
                     break
                 parts.append(self.item("("))
             self.expect(")")
-            return Py(f"({', '.join(parts)}{',' if one else ''})")
+            out = Py(f"({', '.join(parts)}{',' if one else ''})")
+            if len(parts) == 1 and not one:  # `D = ({:int: ...})` binds D as the bare fill does
+                out.filling = parts[0].filling
+            return out
         if val == "[":
             return self.collection("[", "]")
         if val == "{":
@@ -2361,11 +2513,28 @@ class Parser:
         if self.toks[j][0] == "NAME" and self.toks[j + 1][1] == "->":
             return True
         if self.toks[j][1] != "(":
-            return False
-        j += 1
-        while self.toks[j][0] == "NAME" or self.toks[j][1] == ",":
+            return self.bang_ahead(j - self.i)
+        k = j + 1
+        while self.toks[k][0] == "NAME" or self.toks[k][1] == ",":
+            k += 1
+        if self.toks[k][1] == ")" and self.toks[k + 1][1] == "->":
+            return True
+        # `(n > 0! 1, t) ->`: a guard on a parameter
+        depth, bang = 0, False
+        while True:
+            kind, val = self.toks[j][:2]
+            if kind != "OP":
+                if kind in ("NEWLINE", "INDENT", "DEDENT", "ALSO", "EOF"):
+                    return False
+            elif val in ("(", "[", "{"):
+                depth += 1
+            elif val in (")", "]", "}"):
+                depth -= 1
+                if depth == 0:
+                    return bang and self.toks[j + 1][1] == "->"
+            elif val == "!" and depth == 1:
+                bang = True
             j += 1
-        return self.toks[j][1] == ")" and self.toks[j + 1][1] == "->"
 
     def block_lambda(self, memo=False):
         held, self.given = self.given, None
@@ -2393,21 +2562,30 @@ class Parser:
         if deep:
             self.next()
             self.expect_kind("INDENT")
-        names = []
-        if self.at("("):
-            self.next()
-            while not self.at(")"):
-                names.append(self.expect_kind("NAME"))
-                if not self.at(")"):
-                    self.expect(",")
-            self.expect(")")
-        elif self.peek()[0] == "NAME":
-            names.append(self.next()[1])
-        self.expect("->")
+        names, bangs = [], []
         self.hoisted += 1
         name = Py(f"_mu{self.hoisted}")
         name.hidden = True
         self.mu.append(name)
+
+        def one():
+            if self.bang_ahead():  # `n > 0! value`: a guard on the parameter
+                p, bang = self.param_guard(names)
+                names.append(p)
+                bangs.append(bang)
+            else:
+                names.append(self.expect_kind("NAME"))
+
+        if self.at("("):
+            self.next()
+            while not self.at(")"):
+                one()
+                if not self.at(")"):
+                    self.expect(",")
+            self.expect(")")
+        elif not self.at("->"):
+            one()
+        self.expect("->")
         self.known.append(set(names))
         guard = None
         if self.peek()[0] != "NEWLINE" and self.guard_ahead():
@@ -2426,9 +2604,9 @@ class Parser:
             while self.peek()[0] != "DEDENT":
                 body += flat(self.stmt())
             self.next()
-            body = guarded(guard, body)
+            body = guarded(bangs + (guard or []), body)
         else:
-            body = [("expr", self.body())]
+            body = guarded(bangs, [("expr", self.body())])
         if deep:
             self.expect_kind("DEDENT")
         self.known.pop()
@@ -2493,15 +2671,17 @@ class Parser:
 
     def collected(self, default, close):
         """{:list: k <- v for ...} applies `<- v` to the entry at k for each
-        item, and is the dict. The operator is a push or an augmented
-        assignment: {:int: k += 1 for ...}."""
+        item, and is the dict. The operator is a push, a plain `=` or an
+        augmented assignment: {:int: k += 1 for ...}. The result's
+        `filling` is (helper, dict, pairs, op), so that right_side can bind
+        the target to the dict before the fill reads it."""
         self.expect(":")
         mark = len(self.pending)
         key = self.expr()
         kind, op, line = self.next()[:3]
-        if op != "<-" and (kind != "OP" or op not in IN_PLACE):
+        if op not in ("<-", "=") and (kind != "OP" or op not in IN_PLACE):
             raise MuError(
-                f"line {line}: expected <- or an operator like +=, got {op!r}"
+                f"line {line}: expected <-, = or an operator like +=, got {op!r}"
             )
         val = self.expr()
         if not self.at("for"):
@@ -2509,12 +2689,19 @@ class Parser:
         pairs = f"(({key}, {val}){self.comprehension(mark)})"
         self.expect(close)
         d = f"defaultdict({default})"
+        fn = None  # the operator function of an augmented assignment
         if op == "<-":
             helper = "_added" if default == "set" else "_pushed"
             self.need(helper=helper)
-            return Py(f"{helper}({d}, {pairs})")
-        self.need(f"from operator import {IN_PLACE[op]}", "_updated")
-        return Py(f"_updated({d}, {pairs}, {IN_PLACE[op]})")
+        elif op == "=":
+            helper = "_stored"
+            self.need(helper=helper)
+        else:
+            helper, fn = "_updated", IN_PLACE[op]
+            self.need(f"from operator import {fn}", helper)
+        out = Py(f"{helper}({d}, {pairs}{f', {fn}' if fn else ''})")
+        out.filling = (helper, d, pairs, fn)
+        return out
 
     def pushed(self, e):
         """The element of a comprehension may be a push: `[d[v] <- i for
@@ -2840,7 +3027,25 @@ class Parser:
 NAME = re.compile(r"[A-Za-z_]\w*")
 
 
+def bound_fill(target, rhs):
+    """rhs, with the target bound to the dict when rhs is a default dict
+    fill that reads the target, a name: `D = {:int: a = D[a - 1] + 1 for a
+    in xs}` is `D = _stored(pairs=((a, D[a - 1] + 1) for a in xs), d=(D :=
+    defaultdict(int)))`. The pairs come first, so the iterable of the first
+    `for` reads the D from before the line, as in a Python comprehension,
+    and the items read the new dict: `cnt = {:int: x += 1 for x in cnt}`."""
+    if not rhs.filling or not NAME.fullmatch(target):
+        return rhs
+    helper, d, pairs, fn = rhs.filling
+    if target not in NAME.findall(pairs):
+        return rhs
+    op = f", op={fn}" if fn else ""
+    return Py(f"{helper}(pairs={pairs}, d=({target} := {d}){op})")
+
+
 # names a mu file reads without binding them
+
+
 def filled(lhs, rhs, line):
     """The right side of `targets = rhs`, one value per target, when rhs
     repeats (`[].., 0` is [], [], 0) or is one scalar literal for several
@@ -3101,7 +3306,7 @@ def bound(stmts, params=False):
 def guarded(guard, body):
     """The body of a function whose head has guards: the guards are its
     first statements, after a docstring."""
-    if guard is None:
+    if not guard:
         return body
     doc = len(body) > 1 and body[0][0] == "expr" and bool(DOC.match(body[0][1]))
     return body[:doc] + guard + body[doc:]
@@ -3736,8 +3941,8 @@ def gap(prev, cur, unary, subscript, paren=False):
         return " "
     if subscript and (pk, pv) == ("OP", ",") and cv == ":":
         return " "  # x[:, :3]
-    if ck == "OP" and cv in (",", ":", ")", "]", "}", "?"):
-        return ""
+    if ck == "OP" and cv in (",", ":", ")", "]", "}", "?", "!"):
+        return ""  # `!` is the guard on a parameter, `n > 0! value`
     if pk == "DECO" or pk == "OP" and pv in "([{":
         return ""
     if pk == "POP":

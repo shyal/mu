@@ -20,6 +20,7 @@ class MuLexer(PythonLexer):
         "expr": [
             (r"(?<=\w)'", Operator),
             (r"\.\.<|\.{2,}", Operator),  # a range, a repeat, the Ellipsis
+            (r"!(?= )", Operator),  # a guard on a parameter, `n > 0! value`
             inherit,
         ],
         # `0..n`: the number ends before the dots

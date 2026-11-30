@@ -599,3 +599,34 @@ def test_a_head_guard_follows_the_return_type_and_a_lone_if_stays_a_body():
         sig="f(self, nums: List[int]) -> int",
     )
     assert "  def f(nums: [int]) -> int\n    if not nums\n" in alone
+
+
+def test_a_name_that_is_a_mu_word_is_renamed():
+    """mu reads memo as a memo and mu as the block lambda around it."""
+    got = mu_of(
+        """
+        memo, mu = {}, 1
+        memo[0] = mu
+        return memo[0] + len(memo)
+        """
+    )
+    assert "memo_" in got and "mu_" in got
+    runs(got, f"f({GRID})", 2)
+
+
+def test_a_dict_reads_back_through_the_rec_that_mu_makes():
+    got = mu_of(
+        """
+        seen = {}
+        seen[1] = {2: 3}
+        return len(seen) + len(dict(a=1))
+        """
+    )
+    runs(got, f"f({GRID})", 2)
+
+
+def test_a_quoted_return_type_is_not_written():
+    """The class it names may not be defined where the def runs."""
+    got = mu_of("return head\n", sig='f(self, head: "Optional[Node]") -> "Optional[Node]"')
+    assert "Node" not in got
+    runs(got, "f(3)", 3)
