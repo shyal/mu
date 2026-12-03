@@ -31,7 +31,7 @@ Repository = "https://github.com/shyal/mu"
 Documentation = "https://www.shyal.com/mu/"
 
 [project.optional-dependencies]
-docs = ["mkdocs-material>=9.5"]
+docs = ["mkdocs-material>=9.5", "pizza-lib"]  # pydsa, the playground's library
 ide = ["jedi"]
 test = ["pytest", "jedi"]
 

@@ -26,4 +26,7 @@ the Python it compiles to.
 To see the forms in real code, the [Solves](solves.md) are LeetCode
 problems solved in mu, each next to its Python.
 
+To try a form, type it in the [Playground](playground.md): mu on the
+left, its Python on the right as you type.
+
 --8<-- "README.md:use"

@@ -12,9 +12,13 @@ of the latest spec, as an entry of an API reference links to its source.
 
 The version history is built from the specs: each spec starts with what
 changed since the version before, and versions.md gets that section of
-every spec, newest first."""
+every spec, newest first.
+
+The playground compiles mu in the browser, in Pyodide, with mulang and
+pydsa zipped into the site."""
 
 import re
+import zipfile
 from functools import partial
 from pathlib import Path
 
@@ -22,6 +26,7 @@ from markdown import Extension
 from markdown.preprocessors import Preprocessor
 from mkdocs.utils import get_relative_url
 
+import mulang
 from mulang import MuError, compile_stmts
 from mulang.repl import session
 
@@ -162,3 +167,17 @@ def on_page_markdown(markdown, page, **kwargs):
     if page.file.src_uri == "versions.md":
         return markdown.replace("<!-- versions -->", history())
     return markdown
+
+
+def on_post_build(config, **kwargs):
+    """The playground compiles in the browser, with this mulang and with
+    pydsa as its library: their .py and .mu files, zipped next to
+    playground.js, for Pyodide to unpack."""
+    import pydsa
+
+    out = Path(config.site_dir) / "javascripts" / "packages.zip"
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for module in (mulang, pydsa):
+            package = Path(module.__file__).parent
+            for f in sorted([*package.glob("*.py"), *package.glob("*.mu")]):
+                z.write(f, f"{package.name}/{f.name}")

@@ -17,6 +17,7 @@ nav:
   - Home: index.md
   - Reference: reference.md
   - Solves: solves.md
+  - Playground: playground.md
   - Spec: spec/v0.23.md
   - Version history: versions.md
   - Editor extension: vscode/README.md

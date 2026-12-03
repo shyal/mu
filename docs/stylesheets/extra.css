@@ -48,3 +48,161 @@
 /* in a session, the prompts and the printed lines are not copied */
 .md-typeset .highlight .gp, .md-typeset .highlight .go { user-select: none; }
 .md-typeset .highlight .go { color: var(--md-code-hl-comment-color); }
+
+/* The playground: mu on the left, its Python on the right, stacked on a
+   narrow screen. The editor is a textarea whose text is transparent over a
+   <pre> with the same text highlighted: both have the same font, padding
+   and wrapping, so each character of one is over the same one of the
+   other. The <pre> sets the height; the textarea covers it. */
+.mu-playground { margin: 1.5em 0; }
+.mu-pg-bar { display: flex; align-items: center; gap: .8em; margin-bottom: .6em; font-size: .7rem; }
+.mu-pg-bar select {
+  font: inherit; color: var(--md-default-fg-color);
+  background: var(--md-code-bg-color); border: 0; border-radius: .1rem; padding: .3em .5em;
+}
+.mu-pg-status { flex: 1; color: var(--md-default-fg-color--light); }
+.md-typeset .mu-pg-copy { margin: 0; padding: .3em .9em; font-size: .65rem; }
+.md-typeset .mu-pg-copy:disabled { opacity: .4; pointer-events: none; }
+/* The page takes the whole width: no navigation, no table of contents,
+   and no cap on the grid. */
+.md-main__inner.md-grid:has(.mu-playground) { max-width: none; margin: 0 1.5rem; }
+
+/* Side by side, the panes share the width as --mu-pg-l to --mu-pg-r, which
+   the bar between them drags; stacked, the mu is over the Python. */
+.mu-pg-panes {
+  display: grid;
+  grid-template-columns: minmax(0, var(--mu-pg-l, 1fr)) .8rem minmax(0, var(--mu-pg-r, 1fr));
+}
+.mu-pg-split { cursor: col-resize; position: relative; touch-action: none; }
+.mu-pg-split::after {
+  content: ""; position: absolute; top: 1.4rem; bottom: 0; left: 50%; width: 2px; margin-left: -1px;
+  border-radius: 1px; background: var(--md-default-fg-color--lightest); transition: background 125ms;
+}
+.mu-pg-split:hover::after, .mu-pg-split.dragging::after { background: var(--md-accent-fg-color); }
+.mu-pg-stacked .mu-pg-panes { grid-template-columns: minmax(0, 1fr); row-gap: .8rem; }
+.mu-pg-stacked .mu-pg-split { display: none; }
+@media (max-width: 60em) {
+  .mu-pg-panes { grid-template-columns: minmax(0, 1fr); row-gap: .8rem; }
+  .mu-pg-split, .mu-pg-layouts { display: none; }
+}
+
+/* the layout buttons, as one control */
+.mu-pg-layouts { display: inline-flex; }
+.mu-pg-layouts button, .mu-pg-full-toggle {
+  font: inherit; color: var(--md-default-fg-color--light); cursor: pointer;
+  background: var(--md-code-bg-color); border: 0; padding: .3em .7em;
+}
+.mu-pg-layouts button:first-child { border-radius: .1rem 0 0 .1rem; }
+.mu-pg-layouts button:last-child { border-radius: 0 .1rem .1rem 0; }
+.mu-pg-full-toggle { border-radius: .1rem; }
+.mu-pg-layouts button[aria-pressed="true"], .mu-pg-full-toggle[aria-pressed="true"] {
+  color: var(--md-accent-fg-color); background: var(--md-accent-fg-color--transparent);
+}
+
+/* full screen: the playground over the page, its panes as tall as the
+   window; the page under it does not scroll */
+.mu-playground.mu-pg-full {
+  position: fixed; inset: 0; z-index: 5; margin: 0; padding: .8rem 1.2rem;
+  overflow: auto; background: var(--md-default-bg-color);
+}
+.mu-pg-full .mu-pg-scroll { height: calc(100vh - 14rem); }
+.mu-pg-full.mu-pg-stacked .mu-pg-scroll { height: calc(50vh - 9rem); }
+.mu-pg-full .mu-pg-out { height: 7rem; }
+html.mu-pg-locked, html.mu-pg-locked body { overflow: hidden; }
+.mu-pg-pane { min-width: 0; }
+.mu-pg-label { display: flex; gap: 1em; font-size: .65rem; font-weight: 700; margin-bottom: .2em; color: var(--md-default-fg-color--light); }
+/* the message of an error, once typing stops: quiet, on one line */
+.mu-pg-problem {
+  flex: 1; min-width: 0; text-align: right; font-weight: 400;
+  font-family: var(--md-code-font-family); color: #e5737380;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+
+/* Each pane scrolls in a box, which side by side is --mu-pg-h tall, the
+   same for both: playground.js sets it to fit the taller pane's code, or
+   to what the bar under them was dragged to. Stacked, each box is as tall
+   as its code. In the box, the pane is at least as tall as the box, so
+   the textarea over it takes a click anywhere in it. */
+.mu-pg-scroll {
+  display: flex; flex-direction: column;
+  height: var(--mu-pg-h, auto); min-height: 8rem;
+  overflow-y: auto; overflow-x: hidden;
+  background: var(--md-code-bg-color); border-radius: .1rem;
+  scrollbar-width: thin; scrollbar-color: var(--md-default-fg-color--lighter) transparent;
+}
+.mu-pg-stacked .mu-pg-scroll { height: auto; min-height: 18rem; }
+.mu-pg-scroll:focus-within { outline: .05rem solid var(--md-accent-fg-color); }
+.md-typeset .mu-pg-editor, .md-typeset .mu-pg-output {
+  --mu-pg-gutter: 2.6em;
+  position: relative; margin: 0; flex: 1 0 auto;
+  background: var(--md-code-bg-color);
+}
+.mu-pg-resize { height: .8rem; cursor: row-resize; position: relative; touch-action: none; }
+.mu-pg-resize::after {
+  content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 2px; margin-top: -1px;
+  border-radius: 1px; background: var(--md-default-fg-color--lightest); transition: background 125ms;
+}
+.mu-pg-resize:hover::after, .mu-pg-resize.dragging::after { background: var(--md-accent-fg-color); }
+.mu-pg-stacked .mu-pg-resize, .mu-pg-full .mu-pg-resize { display: none; }
+@media (max-width: 60em) { .mu-pg-resize { display: none; } .mu-pg-scroll { height: auto; } }
+.md-typeset .mu-pg-editor pre, .md-typeset .mu-pg-output pre { margin: 0; }
+.md-typeset .mu-pg-editor pre > code, .md-typeset .mu-pg-output pre > code,
+.md-typeset .mu-pg-input {
+  display: block; box-sizing: border-box; margin: 0; border: 0;
+  padding: .8em 1.2em .8em calc(var(--mu-pg-gutter) + .9em); overflow: hidden;
+  font-family: var(--md-code-font-family); font-size: .7rem; line-height: 1.5;
+  font-variant-ligatures: none; tab-size: 4; letter-spacing: normal;
+  white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal;
+  background: transparent;
+}
+/* the Python is not edited: its long lines scroll instead of wrapping */
+.md-typeset .mu-pg-output pre > code { white-space: pre; overflow-x: auto; }
+.md-typeset .mu-pg-input {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  resize: none; outline: none; color: var(--md-code-fg-color);
+  caret-color: var(--md-code-fg-color);
+}
+/* until the highlighter is up, the textarea's own text shows */
+.mu-pg-shadow { visibility: hidden; }
+.mu-pg-ready .mu-pg-shadow { visibility: visible; }
+.mu-pg-ready .mu-pg-input { color: transparent; }
+.mu-pg-ready .mu-pg-input::selection { color: transparent; background: var(--md-accent-fg-color--transparent); }
+.md-typeset .mu-pg-error { color: var(--md-typeset-del-color, #e53935); white-space: pre-wrap; }
+.md-typeset .mu-pg-output .mu-pg-error { color: #e53935; }
+
+/* the line numbers, and the marks of the lines linked to the cursor: each
+   is placed by playground.js at the top of its line. The marks are under
+   the text, the numbers over the Python, which scrolls under them. */
+.md-typeset .mu-pg-editor pre, .md-typeset .mu-pg-output pre { position: relative; z-index: 1; }
+.md-typeset .mu-pg-input { z-index: 3; }
+.mu-pg-marks, .mu-pg-gutter { position: absolute; top: 0; bottom: 0; left: 0; pointer-events: none; }
+.mu-pg-marks { right: 0; z-index: 0; }
+.mu-pg-marks span { position: absolute; left: 0; right: 0; background: var(--md-accent-fg-color--transparent); }
+.mu-pg-gutter {
+  z-index: 2; width: var(--mu-pg-gutter); background: var(--md-code-bg-color);
+  border-radius: .1rem 0 0 .1rem;
+  font-family: var(--md-code-font-family); font-size: .7rem; line-height: 1.5;
+  color: var(--md-default-fg-color--lighter); user-select: none;
+}
+.mu-pg-gutter span { position: absolute; right: .6em; }
+.mu-pg-gutter span.on { color: var(--md-accent-fg-color); font-weight: 700; }
+/* a line an error is on, and the Python lines it would change: a faint red,
+   over the blue of a linked line */
+.mu-pg-marks span.bad { background: #e5393514; }
+.mu-pg-marks span.on.bad { background: linear-gradient(#e5393514, #e5393514), var(--md-accent-fg-color--transparent); }
+.mu-pg-gutter span.bad { color: #e57373; }
+
+/* the output of a run, under the panes */
+.mu-pg-run { margin-top: .2rem; }
+.mu-pg-stacked .mu-pg-run, .mu-pg-full .mu-pg-run { margin-top: .8rem; }
+.md-typeset .mu-pg-out {
+  margin: 0; min-height: 4rem; max-height: 22rem; overflow: auto; box-sizing: border-box;
+  padding: .8em 1.2em; border-radius: .1rem; background: var(--md-code-bg-color);
+  color: var(--md-code-fg-color); font-family: var(--md-code-font-family);
+  font-size: .7rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.md-typeset .mu-pg-out:empty::before { content: attr(data-hint); color: var(--md-default-fg-color--lighter); }
+.md-typeset .mu-pg-out .mu-pg-error { color: #e57373; }
+.mu-pg-run-info { font-weight: 400; color: var(--md-default-fg-color--lighter); }
+.md-typeset .mu-pg-run-btn { margin: 0; padding: .3em 1.2em; font-size: .65rem; }
+.md-typeset .mu-pg-run-btn:disabled { opacity: .4; pointer-events: none; }
