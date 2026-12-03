@@ -298,6 +298,7 @@ def test_every_form_the_transpiler_rewrites_is_documented():
     named = set(re.findall(r'fn == "(\w+)"', body))
     for group in re.findall(r"fn in \(([^)]*)\)", body):
         named |= set(re.findall(r'"(\w+)"', group))
+    named |= set(mulang.SCANS)  # scan and diff, one branch: fn in SCANS
     assert named and (named | set(mulang.KEYED)) <= set(ide.FORMS)
     for name in ide.FORMS:
         assert ide.docs()[name][0].startswith(name + "(")

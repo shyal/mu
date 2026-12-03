@@ -37,7 +37,7 @@ CONTROL |= {"import", "extends", "assert", "yield"}
 FOLD_WORDS = {"from", "first"}
 CONSTANTS = {"true", "false", "none", "inf"}
 TYPES = {"int", "str", "char", "bool", "float"}
-BUILTINS = {"len", "max", "min", "sum", "abs", "sort", "scan", "counter", "ceil"}
+BUILTINS = {"len", "max", "min", "sum", "abs", "sort", "scan", "diff", "counter", "ceil"}
 BUILTINS |= {"floor", "cells", "nbrs", "components", "graph", "dijkstra", "print"}
 STYLE = {
     "mu.control": "#c678dd bold",

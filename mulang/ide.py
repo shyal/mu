@@ -69,11 +69,19 @@ TRIES = 200
 FORMS = {
     "scan": [
         "scan(op, xs, type=None, initial=None, reverse=False)"
-        "  # the running fold of xs: op is +, *, max, min or a function",
+        "  # the running fold of xs: op is an operator (+, <, ...), max, min or a function",
         "scan(+, xs)                      # the running sums, as an iterator",
         "scan(max, xs, type=list)         # the running maximums, as a list",
         "scan(+, xs, initial=0)           # starts at 0: one item longer",
         "scan(max, xs, reverse=True)      # the fold from the right end",
+    ],
+    "diff": [
+        "diff(op, xs, type=None, initial=None, reverse=False)"
+        "  # scan undone: the first item, then op(item, the item before it)",
+        "diff(-, xs)                      # the first item, then each item minus the one before",
+        "diff(>, xs, type=list)           # the first item, then is each item larger than the one before",
+        "diff(>, xs, initial=True)        # True in place of the first item: the same length",
+        "diff(-, xs, reverse=True)        # from the right end: each item minus the one after",
     ],
     "sort": ["sort(xs, by=None, reverse=False)  # a new sorted list; by gives the key of an item"],
     "counter": ["counter(xs)  # Counter(xs): the count of each item"],

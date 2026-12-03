@@ -1177,7 +1177,7 @@ def unshadow(fn, scopes=(), shared=frozenset()):
 def mu_calls():
     """Names mu gives a meaning when called."""
     return {h for h in HELPERS if not h.startswith("_")} | {
-        "sort", "filter", "scan", "counter", "ceil", "floor", "deep", "Grid"
+        "sort", "filter", "scan", "diff", "counter", "ceil", "floor", "deep", "Grid"
     }  # fmt: skip
 
 

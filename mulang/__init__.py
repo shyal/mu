@@ -28,7 +28,7 @@ import textwrap
 from pathlib import Path
 from typing import NamedTuple, Optional
 
-VERSION = "0.22"
+VERSION = "0.23"
 
 KEYWORDS = {"from", "in", "not", "and", "or", "if", "else", "is", "as"}
 # names that stay Python's `is`, the identity test, on the right of `is`
@@ -527,6 +527,18 @@ RUNTIME = {
     return key if callable(key) else key.__getitem__""",
         "A key for sort, max and min: a function as it is, anything else indexed.",
     ),
+    "_diff": Helper(
+        (),
+        (),
+        """def _diff(op, xs, initial=None):
+    it = iter(xs)
+    for prev in it:  # the first item; the loop under it takes the rest
+        yield prev if initial is None else initial
+        for x in it:
+            yield op(x, prev)
+            prev = x""",
+        "diff(op, xs): the first item, or initial, then op(item, the item before it).",
+    ),
     "_is": Helper(
         (),
         (),
@@ -581,6 +593,17 @@ RUNTIME = {
 HELPERS = dict(RUNTIME)  # name -> Helper: RUNTIME plus the profile's library
 # the calls whose `by=` is Python's `key=`
 KEYED = ("sort", "max", "min", "nlargest", "nsmallest", "groupby")
+# a bare operator as a call argument, `scan(+, xs)` or `diff(>, xs)`: the
+# function of the operator module it names
+OPERATOR_ARGS = {
+    "+": "add", "-": "sub", "*": "mul", "/": "truediv", "//": "floordiv",
+    "%": "mod", "**": "pow", "&": "and_", "|": "or_", "^": "xor",
+    "<": "lt", "<=": "le", ">": "gt", ">=": "ge", "==": "eq", "!=": "ne",
+}  # fmt: skip
+# scan and diff take the same arguments, (op, xs) and these keywords: diff
+# undoes scan, so `diff(-, scan(+, xs))` is xs for every combination of them
+SCANS = ("scan", "diff")
+SCAN_KEYWORDS = ("type", "initial", "reverse")
 BUILTIN_NAMES = frozenset(dir(builtins))
 BUILTINS = {}  # name -> object: what the run time preloads, never pasted
 PATHS = []  # extra sys.path entries the profile's code lives under, for the ide
@@ -1392,6 +1415,7 @@ class Parser:
                     body = self.lifted(self.block(), head[2])
                     return ("assign_fold", lhs, op, head, body)
                 rhs = self.right_side(lhs, op, line)
+                reads = self.reads
                 sides = [lhs]
                 while op == "=" and self.at("="):
                     # chained: `a = b = 0` keeps every target in lhs
@@ -1408,7 +1432,7 @@ class Parser:
                 # `int(a) = x` alone converts a, as `int(a), b = x` does
                 alone = op == "=" and len(sides) == 1 and CONVERT.fullmatch(lhs)
                 if op == "=" and not alone and any(computed(x) for x in sides):
-                    s = self.stages(sides, rhs, line)
+                    s = self.stages(sides, rhs, line, reads)
                 else:
                     if op == "=":
                         lhs = converted(lhs)
@@ -1435,9 +1459,11 @@ class Parser:
                 rhs = self.arg()
             else:
                 rhs = self.exprlist(repeat=op == "=")
+            self.reads = set()
             if self.gave:
-                if self.at("="):
-                    raise MuError(f"line {line}: `:f(y)` cannot be in a chained `=`")
+                # in a chain the sides on the right are value sides, bound
+                # first; stages checks that none of them binds what this reads
+                self.reads = targets(lhs) | set(NAME.findall(lhs))
                 if ".pop()" in lhs or ":=" in lhs:
                     raise MuError(
                         f"line {line}: `{lhs}` is read and then assigned by `:f(y)`;"
@@ -1507,14 +1533,25 @@ class Parser:
                 kept.append(s)
         return kept
 
-    def stages(self, sides, rhs, line):
+    def stages(self, sides, rhs, line, reads=frozenset()):
         """`a * b = pair`: a side of `=` that is a value, not a target. Each
         such side binds its new names from the value on its right, one name
         to the whole value and several by unpacking, then is that value for
-        the side on its left. The names are bound right to left."""
+        the side on its left. The names are bound right to left. reads are
+        the names that a `:f(y)` after the first side reads; no side to the
+        right of the first binds them."""
         seen = global_names().union(*self.known)
         out, waiting, val = [], [], rhs
-        for side in reversed(sides):
+
+        def unread(names, at):
+            hit = reads & set(names)
+            if at > 0 and hit:
+                raise MuError(
+                    f"line {line}: `:f(y)` reads {min(hit)} of `{sides[0]}`, and a"
+                    f" side on its right binds {min(hit)} first; use another name there"
+                )
+
+        for at, side in reversed(list(enumerate(sides))):
             marked = re.findall(PRIMED + r"(\w+)", side)
             side = Py(side.replace(PRIMED, ""))
             if not computed(side, seen):
@@ -1523,6 +1560,7 @@ class Parser:
                         f"line {line}: `{marked[0]}'` is a target; a prime marks"
                         " a name bound again on a value side of `=`"
                     )
+                unread(targets(side), at)
                 waiting.insert(0, side)
                 continue
             for name in marked:
@@ -1537,6 +1575,7 @@ class Parser:
                 n for n in free_names(side)
                 if (n not in seen and n not in given) or n in marked
             ]
+            unread(names, at)
             if not names and not given.intersection(free_names(side)):
                 read = ", ".join(free_names(side))
                 why = f"{read} already defined" if read else "it names nothing"
@@ -1958,65 +1997,66 @@ class Parser:
         `a, b` (None, the iterable as written), `>i` ("range", the indices
         of the iterable), or `>i, x` ("enumerate", index and item). `>`
         marks the index and runs left to right; `<` marks it and runs right
-        to left ("range_back", "enumerate_back"). Only the first name may
-        carry the mark. `+p` ("scan") is the running sum of the items; it
-        is the one name of its target, or the one name after a marked index:
-        `>i, +p` ("enumerate_scan"), `<i, +p` ("enumerate_scan_back", the
-        sums from the right)."""
-        if self.at("~"):
-            raise TargetError(
-                f"line {self.peek()[2]}: ~ no longer marks the index: "
-                "write >i for the index, <i for the index from the end"
-            )
-        if self.at("+"):
-            self.next()
-            total = self.expect_kind("NAME")
-            if self.at(","):
+        to left ("range_back", "enumerate_back"). `+p` ("scan") is the
+        running sum of the items. A target with a mark has at most one
+        index, one sum and one item pattern, in any order: `x, >i` is
+        `>i, x`; `>i, +p` ("enumerate_scan", "enumerate_scan_back" with
+        `<`); `x, +p` ("zip_scan"); `>i, x, +p` ("enumerate_zip_scan",
+        "enumerate_zip_scan_back" with `<`)."""
+        line = self.peek()[2]
+        parts = []  # (mark, name or pattern); the mark of an item is ""
+        while True:
+            if self.at("~"):
                 raise TargetError(
-                    f"line {self.peek()[2]}: +{total} is the one name of its "
-                    f"target: write scan(+, xs) for the sums beside other names"
+                    f"line {self.peek()[2]}: ~ no longer marks the index: "
+                    "write >i for the index, <i for the index from the end"
                 )
-            return total, "scan"
-        if self.at(">") or self.at("<"):
-            mark = self.next()[1]
-            back = "_back" if mark == "<" else ""
-            index = self.expect_kind("NAME")
+            if self.at(">") or self.at("<") or self.at("+"):
+                mark = self.next()[1]
+                parts.append((mark, self.expect_kind("NAME")))
+            else:
+                parts.append(("", self.pattern()))
             if not self.at(","):
+                break
+            self.next()
+        if all(mark == "" for mark, _ in parts):
+            return ", ".join(name for _, name in parts), None
+        shown = ", ".join(mark + name for mark, name in parts)
+        indices = [p for p in parts if p[0] in ("<", ">")]
+        sums = [p for p in parts if p[0] == "+"]
+        items = [k for k, p in enumerate(parts) if p[0] == ""]
+        if len(indices) > 1 or len(sums) > 1:
+            raise TargetError(
+                f"line {line}: {shown}: a target has one index mark and one + mark"
+            )
+        if len(items) > 1:
+            item = ", ".join(parts[k][1] for k in items)
+            if items[-1] - items[0] + 1 == len(items):  # the items are side by side
+                fixed = parts[: items[0]] + [("", f"({item})")] + parts[items[-1] + 1 :]
+                raise TargetError(
+                    f"line {line}: {shown}: write "
+                    + ", ".join(mark + name for mark, name in fixed)
+                )
+            mark, name = next(parts[k] for k in range(items[0], items[-1]) if parts[k][0])
+            raise TargetError(
+                f"line {line}: {mark}{name} goes on the first or the last name: "
+                f"the item is one pattern, write ({item})"
+            )
+        index = indices[0][1] if indices else None
+        back = "_back" if indices and indices[0][0] == "<" else ""
+        item = parts[items[0]][1] if items else None
+        total = sums[0][1] if sums else None
+        if total is None:
+            if item is None:
                 return index, "range" + back
-            self.next()
-            if self.at("+"):
-                self.next()
-                total = self.expect_kind("NAME")
-                if self.at(","):
-                    raise TargetError(
-                        f"line {self.peek()[2]}: +{total} is the last name of "
-                        f"its target: write {mark}{index}, +{total}"
-                    )
-                return f"{index}, {total}", "enumerate_scan" + back
-            item = self.pattern()
-            if self.at(","):
-                raise TargetError(
-                    f"line {self.peek()[2]}: {mark}{index}, a, b: "
-                    f"write {mark}{index}, (a, b)"
-                )
             return f"{index}, {item}", "enumerate" + back
-        first = self.pattern()
-        if not self.at(","):
-            return first, None
-        parts = [first]
-        while self.at(","):
-            self.next()
-            if self.at(">") or self.at("<"):
-                raise TargetError(
-                    f"line {self.peek()[2]}: {self.peek()[1]} goes on the first name only"
-                )
-            if self.at("+"):
-                raise TargetError(
-                    f"line {self.peek()[2]}: + marks the one name of a target: "
-                    "write scan(+, xs) for the sums beside other names"
-                )
-            parts.append(self.pattern())
-        return ", ".join(parts), None
+        if index is None:
+            return (f"{item}, {total}", "zip_scan") if item else (total, "scan")
+        if item is None:
+            return f"{index}, {total}", "enumerate_scan" + back
+        if back:
+            return f"{index}, {item}, {total}", "enumerate_zip_scan_back"
+        return f"{index}, ({item}, {total})", "enumerate_zip_scan"
 
     def wrapped(self, it, wrap):
         """The Python iterable of a loop, with the import its mark needs."""
@@ -2737,7 +2777,7 @@ class Parser:
         self.expect("(")
         args, kwargs = list(given), []
         while not self.at(")"):
-            if self.peek()[1] in ("+", "*") and self.peek(1)[1] in (",", ")"):
+            if self.peek()[1] in OPERATOR_ARGS and self.peek(1)[1] in (",", ")"):
                 args.append(Py(self.next()[1]))
             elif self.at("**"):
                 self.next()  # kept among the named arguments, in its place
@@ -2840,6 +2880,46 @@ class Parser:
         self.need(helper="_by")
         return Py(f"_by({by})")
 
+    def fold_call(self, fn, args, kw):
+        """scan(op, xs) and diff(op, xs), with type=, initial= and reverse=.
+        One parse for both, so the two take the same arguments. scan is
+        accumulate; diff is its inverse, the first item and then op(item,
+        the item before it): `diff(-, scan(+, xs))` is xs."""
+        line = self.peek()[2]
+        if len(args) != 2:
+            raise MuError(f"line {line}: {fn} takes an operator and an iterable: {fn}(+, xs)")
+        extra = sorted(set(kw) - set(SCAN_KEYWORDS))
+        if extra:
+            raise MuError(
+                f"line {line}: {fn} takes no {extra[0]}=; its keywords are"
+                f" {', '.join(k + '=' for k in SCAN_KEYWORDS)}"
+            )
+        op, xs = args
+        if op in OPERATOR_ARGS and not (fn == "scan" and op == "+"):  # + is accumulate's own
+            self.need("import operator")
+            op = f"operator.{OPERATOR_ARGS[op]}"
+        # type=list or type=tuple builds the result; with no type it is an iterator
+        kind = kw.get("type", "None")
+        # initial=v is the first item: scan starts at v, one item longer;
+        # diff gives v in place of xs[0], the same length
+        start = kw.get("initial")
+        if fn == "scan":
+            self.need("from itertools import accumulate")
+            head = "accumulate("
+            tail = (f", {op}" if op != "+" else "") + (f", initial={start}" if start else "")
+        else:
+            self.need(helper="_diff")
+            head = f"_diff({op}, "
+            tail = f", initial={start}" if start else ""
+        if kw.get("reverse") == "True":
+            # from the right: run on the reversed list, then flip it back
+            call = f"{head}{xs}[::-1]{tail})"
+            if kind == "None":
+                return Py(f"reversed(list({call}))")
+            return Py(f"{kind}({call})[::-1]")
+        call = f"{head}{xs}{tail})"
+        return Py(call if kind == "None" else f"{kind}({call})")
+
     def special(self, fn, args, kwargs):
         kw = {k: v for k, v in kwargs}
         if fn == "dict":
@@ -2858,29 +2938,8 @@ class Parser:
         if fn == "filter" and "by" in kw and len(args) == 1:
             # filter(xs, by=f): the items f holds for, as a list
             return Py(f"list(filter({self.key_of(kw['by'])}, {args[0]}))")
-        if fn == "scan":
-            if len(args) != 2:
-                raise MuError(
-                    f"line {self.peek()[2]}: scan takes an operator and an iterable: scan(+, xs)"
-                )
-            self.need("from itertools import accumulate")
-            op, xs = args
-            if op == "*":
-                self.need("import operator")
-                op = "operator.mul"
-            # type=list or type=tuple builds the result; with no type it is an iterator
-            kind = kw.pop("type", "None")
-            # initial=v is accumulate's own: the scan starts at v, one item longer
-            start = kw.pop("initial", None)
-            tail = (f", {op}" if op != "+" else "") + (f", initial={start}" if start else "")
-            if kw.pop("reverse", None) == "True":
-                # scan from the right: fold the reversed list, then flip it back
-                call = f"accumulate({xs}[::-1]{tail})"
-                if kind == "None":
-                    return Py(f"reversed(list({call}))")
-                return Py(f"{kind}({call})[::-1]")
-            call = f"accumulate({xs}{tail})"
-            return Py(call if kind == "None" else f"{kind}({call})")
+        if fn in SCANS:
+            return self.fold_call(fn, args, kw)
         if fn == "counter":
             self.need("from collections import Counter")
             fn = "Counter"
@@ -3233,6 +3292,14 @@ def iterable(it, wrap):
         return Py(f"enumerate(accumulate({it}))")
     if wrap == "enumerate_scan_back":
         return Py(f"zip(range(len({it}) - 1, -1, -1), accumulate(reversed({it})))")
+    if wrap == "zip_scan":
+        return Py(f"zip({it}, accumulate({it}))")
+    if wrap == "enumerate_zip_scan":
+        return Py(f"enumerate(zip({it}, accumulate({it})))")
+    if wrap == "enumerate_zip_scan_back":
+        return Py(
+            f"zip(range(len({it}) - 1, -1, -1), reversed({it}), accumulate(reversed({it})))"
+        )
     if wrap == "enumerate_back":
         return Py(f"zip(range(len({it}) - 1, -1, -1), reversed({it}))")
     return it
@@ -4039,7 +4106,7 @@ def render(toks, level=0):
     that starts by closing brackets sits with the line that opened them."""
     out, prev, unary, stack = [], None, False, []
     opened, row = [], 0  # the row each open bracket was opened on
-    seen = []  # the values of the last tokens, for the mark in `for >i, +p`
+    loop_target = False  # between a `for` and its `in`
     if toks and toks[0] == ("OP", "@"):
         toks = [("DECO", "@")] + list(toks[1:])  # a decorator, not a matmul
     for t in pop_dots(mark_ternaries(mark_given(toks))):
@@ -4073,9 +4140,9 @@ def render(toks, level=0):
             and opens
             or t[1] in ("<", ">", "+")
             and pv == "for"  # the loop mark: for >i, x in xs, for +p in xs
-            or t[1] == "+"
+            or t[1] in ("<", ">", "+")
             and pv == ","
-            and seen[-4:-2] in (["for", ">"], ["for", "<"])  # for >i, +p in xs
+            and loop_target  # a mark after a comma: for x, >i in xs, for x, +p in xs
             or t[1] in ("*", "**")
             and (prev is None or pv in "([{," or (pk, pv) == ("NAME", "return"))
             or t[1] == ":"
@@ -4083,7 +4150,10 @@ def render(toks, level=0):
         )
         out.append(t[1])
         prev = t
-        seen.append(t[1])
+        if t[:2] in (("NAME", "for"), ("OP", "for")):
+            loop_target = True
+        elif t[:2] in (("NAME", "in"), ("OP", "in")):
+            loop_target = False
     return "".join(out)
 
 

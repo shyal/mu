@@ -4,13 +4,14 @@ Programs run with `-S`, so nothing the test interpreter preloads leaks in:
 what passes here is what the transpiled Python does on its own.
 """
 
+import itertools
 import re
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from mulang import SIDES, VERSION, MuError, fmt, ide, transpile
+from mulang import OPERATOR_ARGS, SCAN_KEYWORDS, SCANS, SIDES, VERSION, MuError, fmt, ide, transpile
 
 HERE = Path(__file__).parent
 REPO = HERE.parent
@@ -585,10 +586,12 @@ def test_a_mark_gives_the_index_of_a_loop():
     )
     with pytest.raises(MuError, match="~ no longer marks the index"):
         loop("~i, x in xs")
-    with pytest.raises(MuError, match="> goes on the first name only"):
-        loop("a, >i in es")
+    with pytest.raises(MuError, match=">i goes on the first or the last name"):
+        loop("a, >i, b in es")
     with pytest.raises(MuError, match=r"write <i, \(a, b\)"):
         loop("<i, a, b in es")
+    with pytest.raises(MuError, match=r"write \(a, b\), <i"):
+        loop("a, b, <i in es")
     assert fmt("for > i,x in xs\n  k += i\n") == "for >i, x in xs\n  k += i\n"
     assert fmt("for < i in xs\n  k += i\n") == "for <i in xs\n  k += i\n"
     assert fmt("if a<b\n  k += i\n") == "if a < b\n  k += i\n"
@@ -618,12 +621,63 @@ def test_a_plus_mark_gives_the_running_sum():
             f"def f(xs: [int]) -> int\n  k = 0\n  for {head}\n    k += 1\n  k\n"
         )
 
-    with pytest.raises(MuError, match=r"\+p is the one name of its target"):
-        loop("+p, x in xs")
-    with pytest.raises(MuError, match=r"\+ marks the one name of a target"):
-        loop("x, +p in xs")
-    with pytest.raises(MuError, match=r"\+p is the last name of its target"):
-        loop(">i, +p, x in xs")
+    with pytest.raises(MuError, match=r"one index mark and one \+ mark"):
+        loop("+p, +q in xs")
+    with pytest.raises(MuError, match=r"write >i, \(a, b\), \+p"):
+        loop(">i, a, b, +p in xs")
+    with pytest.raises(MuError, match=r"\+p goes on the first or the last name"):
+        loop("a, +p, b in xs")
+
+
+@pytest.mark.parametrize(
+    "target, want",
+    [
+        ("x, +p", [(3, 3), (1, 4), (4, 8)]),
+        ("+p, x", [(3, 3), (1, 4), (4, 8)]),
+        (">i, x, +p", [(0, 3, 3), (1, 1, 4), (2, 4, 8)]),
+        ("+p, >i, x", [(0, 3, 3), (1, 1, 4), (2, 4, 8)]),
+        ("x, +p, >i", [(0, 3, 3), (1, 1, 4), (2, 4, 8)]),
+        ("<i, x, +p", [(2, 4, 4), (1, 1, 5), (0, 3, 8)]),
+        ("x, <i, +p", [(2, 4, 4), (1, 1, 5), (0, 3, 8)]),
+    ],
+)
+def test_a_running_sum_goes_beside_the_item(target, want):
+    names = "(x, p)" if ">" not in target and "<" not in target else "(i, x, p)"
+    src = f"def f(xs: [int]) -> list\n  [{names} for {target} in xs]\n"
+    out = transpile(src)
+    assert out.count("from itertools import accumulate") == 1
+    ns = {}
+    exec(out, ns)
+    assert ns["f"]([3, 1, 4]) == want
+    assert ns["f"]([]) == []
+    loop = f"for {target} in xs\n  k += p\n"
+    assert fmt(loop) == loop
+    assert fmt(loop.replace("+p", "+ p")) == loop
+
+
+@pytest.mark.parametrize(
+    "last, first",
+    [
+        ("(a, b), >i", ">i, (a, b)"),
+        ("x, <i", "<i, x"),
+        ("+p, >i", ">i, +p"),
+        ("+p, <i", "<i, +p"),
+    ],
+)
+def test_the_index_mark_may_go_on_the_last_name(last, first):
+    def run(target):
+        src = (
+            "def f(xs: [(int, int)]) -> [int]\n"
+            f"  [i for {target} in xs]\n"
+        )
+        return transpile(src)
+
+    if "+" in last:
+        def run(target):
+            return transpile(f"def f(xs: [int]) -> [int]\n  [i * p for {target} in xs]\n")
+    assert run(last) == run(first)
+    src = f"for {last} in xs\n  k += i\n"
+    assert fmt(src) == src
 
 
 def test_a_running_sum_goes_with_a_marked_index():
@@ -896,6 +950,112 @@ def test_scan_initial_starts_the_fold():
     ns = {}
     exec(transpile(src), ns)
     assert ns["f"]([1, 3, 2]) == [3, 3, 2, 0]
+
+
+def run_line(line, xs):
+    """f(xs) whose body is the one mu line given."""
+    ns = {}
+    exec(transpile(f"def f(xs: [int]) -> [int]\n  {line}\n"), ns)
+    return ns["f"](xs)
+
+
+@pytest.mark.parametrize(
+    "line, xs, want",
+    [
+        # the examples of more-itertools' difference, which diff follows
+        ("diff(-, xs, type=list)", [0, 1, 3, 6, 10], [0, 1, 2, 3, 4]),
+        ("diff(//, xs, type=list)", [1, 2, 6, 24, 120], [1, 2, 3, 4, 5]),
+        # initial=v is the first item, in place of xs[0]: the same length
+        ("diff(-, xs, initial=10, type=list)", [10, 11, 13, 16], [10, 1, 2, 3]),
+        ("diff(>, xs, initial=true, type=list)", [1, 3, 5, 4, 6], [True, True, True, False, True]),
+        ("diff(>, xs, initial=true, reverse=true, type=list)", [6, 4, 5, 3, 1], [True, False, True, True, True]),
+        # op gets the item first and the item before it second
+        ("diff(>, xs, type=list)", [1, 3, 5, 4, 6], [1, True, True, False, True]),
+        ("diff(-, xs, reverse=true, type=list)", [10, 6, 3, 1], [4, 3, 2, 1]),
+        ("diff(-, xs, type=list)", [], []),
+        ("diff(-, xs, initial=0, type=list)", [5], [0]),
+        ("diff(-, xs, initial=0, type=list)", [], []),
+    ],
+)
+def test_diff_is_the_first_item_then_op_of_each_item_and_the_one_before(line, xs, want):
+    """`diff(op, xs)` is A, op(B, A), op(C, B), ...: more-itertools'
+    difference. initial=v is the first item in place of A."""
+    assert run_line(line, xs) == want
+
+
+def test_diff_with_no_type_is_an_iterator():
+    out = transpile("def f(xs: [int]) -> [int]\n  diff(-, xs)\n")
+    assert "return _diff(operator.sub, xs)" in out
+    assert "import operator" in out
+
+
+@pytest.mark.parametrize("op", sorted(OPERATOR_ARGS))
+def test_scan_and_diff_take_every_bare_operator(op):
+    """Lockstep: an operator scan takes, diff takes, as the same function."""
+    for fn in SCANS:
+        out = transpile(f"def f(xs: [int]) -> [int]\n  {fn}({op}, xs, type=list)\n")
+        if (fn, op) != ("scan", "+"):  # accumulate adds by default
+            assert f"operator.{OPERATOR_ARGS[op]}" in out
+
+
+def test_scan_and_diff_take_the_same_keywords():
+    """Lockstep: every combination of keywords one takes, the other takes,
+    and both refuse any other keyword and any other count of arguments."""
+    assert SCANS == ("scan", "diff")
+    values = {"type": "list", "initial": "0", "reverse": "true"}
+    assert set(values) == set(SCAN_KEYWORDS)
+    for r in range(len(SCAN_KEYWORDS) + 1):
+        for ks in itertools.combinations(SCAN_KEYWORDS, r):
+            tail = "".join(f", {k}={values[k]}" for k in ks)
+            for fn in SCANS:
+                transpile(f"def f(xs: [int]) -> [int]\n  {fn}(+, xs{tail})\n")
+    for fn in SCANS:
+        with pytest.raises(MuError, match=f"{fn} takes no by="):
+            transpile(f"def f(xs: [int]) -> [int]\n  {fn}(+, xs, by=len)\n")
+        with pytest.raises(MuError, match=f"{fn} takes an operator and an iterable"):
+            transpile(f"def f(xs: [int]) -> [int]\n  {fn}(xs)\n")
+
+
+# an operator, the one that undoes it, items, and whether scan(op, ...) also
+# undoes diff(inv, ...) on them: // is exact on a running product only
+INVERSES = [
+    ("+", "-", [3, -1, 4, 1, 5], True),
+    ("*", "//", [2, 3, 1, 4], False),
+    ("^", "^", [6, 3, 5, 0], True),
+]
+
+
+@pytest.mark.parametrize("op, inv, xs, both", INVERSES)
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("initial", [False, True])
+def test_diff_undoes_scan_with_the_same_keywords(op, inv, xs, both, reverse, initial):
+    """Lockstep: with the same keywords on both, diff(inv, scan(op, xs)) is
+    xs, and scan(op, diff(inv, xs)) is xs. initial=v is the first item on
+    both: a scan with initial=5 starts at 5, and a diff with initial=5
+    gives 5 back as its first item, so the first order is xs with the 5 at
+    its start (its end from the right). In the second order, a diff with
+    initial=xs[0] gives xs[0] in its own place: xs[-1] from the right."""
+    kw = ", type=list" + (", reverse=true" if reverse else "")
+    start = (", initial=" + ("xs[-1]" if reverse else "xs[0]")) if initial else ""
+    there = f", initial=5{kw}" if initial else kw
+    want = (xs + [5] if reverse else [5] + xs) if initial else xs
+    assert run_line(f"diff({inv}, scan({op}, xs{there}){there})", xs) == want
+    if both:
+        assert run_line(f"scan({op}, diff({inv}, xs{start}{kw}){kw})", xs) == xs
+
+
+def test_scan_and_diff_have_the_same_documented_form():
+    """Lockstep in the docs: the IDE gives both the same signature, and the
+    spec shows each keyword on both."""
+    heads = {fn: ide.FORMS[fn][0].split("  #")[0] for fn in SCANS}
+    assert heads["diff"] == heads["scan"].replace("scan(", "diff(", 1)
+    for k in SCAN_KEYWORDS:
+        assert f"{k}=" in heads["scan"]
+    spec = (REPO / "spec" / f"v{VERSION}.md").read_text()
+    for fn in SCANS:
+        lines = [s for s in spec.splitlines() if s.startswith(f"{fn}(")]
+        for k in SCAN_KEYWORDS:
+            assert any(f"{k}=" in s for s in lines), (fn, k)
 
 
 def test_a_dict_mu_makes_gives_its_keys_as_attributes():
@@ -2469,7 +2629,9 @@ def test_a_colon_call_takes_the_target_as_its_first_argument(line, python):
         ("a, b = :max(1)", "here there is none"),
         ("a = b = :max(1)", "here there is none"),
         ("x = {n -> :max(n)}(1)", "here there is none"),
-        ("a = :max(1) = c", "chained"),
+        ("a = :max(1) = c", "binds a first"),
+        ("a = 0\na = :max(a') = c", "binds a first"),
+        ("a = 0\na = :max(1) = a = c", "binds a first"),
         ("d[st .] = :max(1)", "cannot pop or bind"),
         ("x = sum(:max(x) for x in xs)", "binds x again"),
         ("x = sort(xs, by=x -> :max(x))", "binds x again"),
@@ -2478,6 +2640,18 @@ def test_a_colon_call_takes_the_target_as_its_first_argument(line, python):
 def test_a_colon_call_needs_one_target_that_nothing_rebinds(line, message):
     with pytest.raises(MuError, match=message):
         transpile(line + "\n")
+
+
+def test_a_colon_call_in_a_chain_reads_the_one_target():
+    src = (
+        "def f(xs: [int]) -> int\n"
+        "  ret best = end = -inf\n"
+        "  for x in xs\n"
+        "    best = :max(end') = max(x, end + x)\n"
+    )
+    out = transpile(src)
+    assert "        end = max(x, end + x)\n        best = max(best, end)\n" in out
+    assert fmt(src) == src
 
 
 def test_a_guard_on_a_parameter_of_a_block_lambda():
