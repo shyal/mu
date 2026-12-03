@@ -350,6 +350,25 @@ class Python(str):
     """Generated Python in the REPL's output, printed with colour."""
 
 
+def session(text):
+    """[(input, [printed line])] for a REPL session as the docs write it: an
+    input is a `mu> ` line and the `..` lines under it, and what follows,
+    up to the next `mu> `, is what the REPL printed. The text of a `..` line
+    starts in the column of the text after `mu> `, so the indentation shown
+    is the indentation read: `..    body` is `  body`."""
+    steps = []
+    for line in text.splitlines():
+        if line.startswith("mu> "):
+            steps.append((line[4:], []))
+        elif (line == ".." or line.startswith("..  ")) and steps and not steps[-1][1]:
+            steps[-1] = (steps[-1][0] + "\n" + line[4:], [])
+        elif steps:
+            steps[-1][1].append(line)
+        else:
+            raise ValueError(f"a session starts with `mu> `, not {line!r}")
+    return steps
+
+
 def main():
     profile()
     repl = Repl(terminal_input() or plain_input())

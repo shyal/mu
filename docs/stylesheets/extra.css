@@ -8,3 +8,43 @@
    invert them on the dark scheme. */
 .md-typeset img.mu-glyph { height: 96px; width: auto; }
 [data-md-color-scheme="slate"] img.mu-glyph { filter: invert(1); }
+
+/* The overview table on the home page, as in more-itertools: a category,
+   then its forms. It has no header row. */
+.md-typeset .mu-overview table:not([class]) { display: table; width: 100%; font-size: .75rem; }
+.md-typeset .mu-overview thead { display: none; }
+.md-typeset .mu-overview td:first-child { font-weight: 700; white-space: nowrap; vertical-align: top; }
+.md-typeset .mu-overview td { border-top-width: 1px; }
+
+/* An entry of the reference: its form on a band, as a signature is in an
+   API reference, with its [spec] link at the right end. */
+.md-typeset h3[data-spec] {
+  margin: 2.2em 0 .8em;
+  padding: .35em .6em;
+  background: var(--md-code-bg-color);
+  border-left: .2rem solid var(--md-accent-fg-color);
+  font-family: var(--md-code-font-family);
+  font-size: .8rem;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.md-typeset h3[data-spec] code {
+  padding: 0;
+  background: none;
+  color: var(--md-code-fg-color);
+  font-size: inherit;
+  font-weight: 700;
+}
+.md-typeset h3[data-spec] .mu-spec {
+  float: right;
+  margin-left: 1em;
+  font-family: var(--md-text-font-family);
+  font-size: .65rem;
+  line-height: 1.9;
+}
+/* the [spec] link is at the right end, so the ¶ is not pushed after it */
+.md-typeset h3[data-spec] .headerlink { margin-left: .4em; }
+
+/* in a session, the prompts and the printed lines are not copied */
+.md-typeset .highlight .gp, .md-typeset .highlight .go { user-select: none; }
+.md-typeset .highlight .go { color: var(--md-code-hl-comment-color); }

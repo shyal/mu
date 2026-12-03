@@ -23,6 +23,7 @@ mu-repl = "mulang.repl:main"
 
 [project.entry-points."pygments.lexers"]
 mu = "mulang.pygments_lexer:MuLexer"
+mu-session = "mulang.pygments_lexer:MuSessionLexer"
 
 [project.urls]
 Homepage = "https://github.com/shyal/mu"

@@ -1,5 +1,6 @@
 # mu
 
+<!-- --8<-- [start:intro] -->
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://www.shyal.com/mu/img/mu-seal-white.svg">
@@ -23,9 +24,12 @@ mu's sole purpose is to strip away as much boilerplate as possible, so
 that solutions can be expressed as close as possible to their
 mathematical form, such as a recurrence.
 
+<!-- --8<-- [end:intro] -->
+
 ## Solves
 
-We'll begin by letting the langage speak for itself, by presenting mu + [pydsa](https://www.shyal.com/pydsa/) vs. mu vs. python.
+<!-- --8<-- [start:solves] -->
+We'll begin by letting the language speak for itself, by presenting mu + [pydsa](https://www.shyal.com/pydsa/) vs. mu vs. python.
 
 ```mu
 # 509. Fibonacci Number
@@ -1349,6 +1353,9 @@ class Solution:
 
 </details>
 
+<!-- --8<-- [end:solves] -->
+
+<!-- --8<-- [start:use] -->
 ## Installation and use
 
 ```
@@ -1434,3 +1441,4 @@ pytest
 The tests also need `pydsa`, the leet profile's library, on the path. Two of
 them run only under the leet harness, whose `sitecustomize` preloads the names
 LeetCode preloads; elsewhere they skip.
+<!-- --8<-- [end:use] -->

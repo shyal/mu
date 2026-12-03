@@ -6,9 +6,11 @@ repeat (`[]..`, `0...`), so `0..` is not the float `0.`. A number directly
 before a name, `2x`, is a number and a name. Registered as `mu` through the pygments.lexers entry
 point, so a ```mu block in the docs uses it."""
 
-from pygments.lexer import inherit
+import re
+
+from pygments.lexer import Lexer, do_insertions, inherit
 from pygments.lexers.python import PythonLexer
-from pygments.token import Number, Operator
+from pygments.token import Generic, Number, Operator
 
 
 class MuLexer(PythonLexer):
@@ -26,3 +28,30 @@ class MuLexer(PythonLexer):
         # `0..n`: the number ends before the dots
         "numbers": [(r"\d(?:_?\d)*(?=\.\.)", Number.Integer), inherit],
     }
+
+
+class MuSessionLexer(Lexer):
+    """A REPL session, as the reference writes its examples: `mu> ` and
+    `..` start the lines of an input, read as mu, and any other line is
+    what the REPL printed. The text of a `..` line starts in the column of
+    the text after `mu> `."""
+
+    name = "mu session"
+    aliases = ["mu-session"]
+
+    def get_tokens_unprocessed(self, text):
+        mu = MuLexer(**self.options)
+        code, insertions = "", []
+        for m in re.finditer(r".*\n|.+$", text):
+            line = m.group()
+            prompt = re.match(r"mu> |\.\.(?:  |$)", line)
+            if prompt:
+                insertions.append((len(code), [(0, Generic.Prompt, prompt.group())]))
+                code += line[prompt.end():]
+                continue
+            if code:
+                yield from do_insertions(insertions, mu.get_tokens_unprocessed(code))
+                code, insertions = "", []
+            yield m.start(), Generic.Output, line
+        if code:
+            yield from do_insertions(insertions, mu.get_tokens_unprocessed(code))

@@ -8,32 +8,17 @@ strict: true
 hooks:
   - mkdocs_hooks.py
 
+# every spec is built, and the version history links to each; only the
+# latest is in the nav
+not_in_nav: |
+  /spec/v*.md
+
 nav:
   - Home: index.md
-  - Specification:
-      - "0.23": spec/v0.23.md
-      - "0.22": spec/v0.22.md
-      - "0.21": spec/v0.21.md
-      - "0.20": spec/v0.20.md
-      - "0.19": spec/v0.19.md
-      - "0.18": spec/v0.18.md
-      - "0.17": spec/v0.17.md
-      - "0.16": spec/v0.16.md
-      - "0.15": spec/v0.15.md
-      - "0.14": spec/v0.14.md
-      - "0.13": spec/v0.13.md
-      - "0.12": spec/v0.12.md
-      - "0.11": spec/v0.11.md
-      - "0.10": spec/v0.10.md
-      - "0.9": spec/v0.9.md
-      - "0.8": spec/v0.8.md
-      - "0.7": spec/v0.7.md
-      - "0.6": spec/v0.6.md
-      - "0.5": spec/v0.5.md
-      - "0.4": spec/v0.4.md
-      - "0.3": spec/v0.3.md
-      - "0.2": spec/v0.2.md
-      - "0.1": spec/v0.1.md
+  - Reference: reference.md
+  - Solves: solves.md
+  - Spec: spec/v0.23.md
+  - Version history: versions.md
   - Editor extension: vscode/README.md
 
 extra_css:
@@ -44,6 +29,7 @@ theme:
   features:
     - navigation.sections
     - navigation.top
+    - toc.follow
     - content.code.copy
     - search.suggest
   palette:
@@ -64,6 +50,8 @@ theme:
 
 markdown_extensions:
   - admonition
+  - attr_list
+  - md_in_html
   - tables
   - toc:
       permalink: true
