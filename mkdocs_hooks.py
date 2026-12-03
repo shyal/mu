@@ -15,8 +15,11 @@ changed since the version before, and versions.md gets that section of
 every spec, newest first.
 
 The playground compiles mu in the browser, in Pyodide, with mulang and
-pydsa zipped into the site."""
+pydsa zipped into the site. The stylesheet and the playground's files are
+asked for with a hash of their sources, ?v=..., so a deploy is seen at
+once and not after a browser's cached copy runs out."""
 
+import hashlib
 import re
 import zipfile
 from functools import partial
@@ -106,9 +109,35 @@ class TogglesExtension(Extension):
         md.preprocessors.register(Sessions(md), "sessions", 31.4)
 
 
+STAMPED = re.compile(r'((?:stylesheets/extra\.css|javascripts/playground\.js))"')
+STAMP = [""]
+
+
+def sources():
+    """The files the stamp is a hash of: the stylesheet, the playground's
+    page script and Python, and the packages zipped for it."""
+    import pydsa
+
+    docs = Path(__file__).parent / "docs"
+    yield docs / "stylesheets" / "extra.css"
+    yield from sorted((docs / "javascripts").glob("playground.*"))
+    for module in (mulang, pydsa):
+        package = Path(module.__file__).parent
+        yield from sorted([*package.glob("*.py"), *package.glob("*.mu")])
+
+
 def on_config(config):
     config.markdown_extensions.append(TogglesExtension("mu + pydsa"))
+    h = hashlib.sha256()
+    for f in sources():
+        h.update(f.name.encode() + b"\0" + f.read_bytes())
+    STAMP[0] = h.hexdigest()[:10]
     return config
+
+
+def on_post_page(output, **kwargs):
+    # playground.js asks for playground.py and packages.zip with its own ?v=
+    return STAMPED.sub(rf'\1?v={STAMP[0]}"', output)
 
 
 DARK_SOURCE = re.compile(r'\s*<source media="\(prefers-color-scheme: dark\)"[^>]*>')

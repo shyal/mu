@@ -10,8 +10,10 @@
 
 (function () {
   const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
-  const ZIP = new URL("packages.zip", document.currentScript.src).href;
-  const SIDE = new URL("playground.py", document.currentScript.src).href;
+  // asked for with this script's ?v=, the build's hash of their sources
+  const HERE = document.currentScript.src;
+  const ZIP = new URL("packages.zip" + new URL(HERE).search, HERE).href;
+  const SIDE = new URL("playground.py" + new URL(HERE).search, HERE).href;
 
   // solves from the author's LeetCode repo, picked to cover most of mu:
   // memo blocks with guards, parameter guards and cases; chained
