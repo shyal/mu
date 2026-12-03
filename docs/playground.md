@@ -17,7 +17,7 @@ prints.
 <div class="mu-playground" markdown="0">
   <div class="mu-pg-bar">
     <select class="mu-pg-examples" aria-label="Examples"></select>
-    <span class="mu-pg-status">Loading Python…</span>
+    <span class="mu-pg-status"><span class="mu-pg-meter" aria-hidden="true"><span></span></span><span class="mu-pg-say">Loading Python…</span></span>
     <span class="mu-pg-layouts" role="group" aria-label="Layout">
       <button type="button" data-layout="split" aria-pressed="true">Side by side</button>
       <button type="button" data-layout="stacked" aria-pressed="false">Stacked</button>

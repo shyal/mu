@@ -34,13 +34,19 @@ def public_defs(module):
 
 def use_pydsa():
     """pydsa as the library, as a project's profile has it: a solve that
-    calls one of its helpers gets it pasted. A name that mulang.library
-    cannot follow, one imported from a sibling module under another name,
-    is left out."""
+    calls one of its helpers gets it pasted. A module is registered whole,
+    which reads it once; in one with a name that mulang.library cannot
+    follow, one imported from a sibling module under another name, each
+    name is registered alone and that one left out."""
     import pydsa
 
     for path in sorted(Path(pydsa.__file__).parent.glob("[!_]*.mu")):
         module = importlib.import_module(f"pydsa.{path.stem}")
+        try:
+            mulang.library(module)
+            continue
+        except Exception:
+            pass
         for name in public_defs(module):
             try:
                 mulang.library(module, name)

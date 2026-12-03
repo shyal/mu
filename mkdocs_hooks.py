@@ -201,8 +201,11 @@ def on_page_markdown(markdown, page, **kwargs):
 def on_post_build(config, **kwargs):
     """The playground compiles in the browser, with this mulang and with
     pydsa as its library: their .py and .mu files, zipped next to
-    playground.js, for Pyodide to unpack."""
+    playground.js, for Pyodide to unpack. With them, the Python of each of
+    pydsa's mu modules, where pydsa keeps it, named for a hash of the .mu
+    and of this mulang: the browser imports them without transpiling."""
     import pydsa
+    from pydsa._mu import built
 
     out = Path(config.site_dir) / "javascripts" / "packages.zip"
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
@@ -210,3 +213,6 @@ def on_post_build(config, **kwargs):
             package = Path(module.__file__).parent
             for f in sorted([*package.glob("*.py"), *package.glob("*.mu")]):
                 z.write(f, f"{package.name}/{f.name}")
+        for mu in sorted(Path(pydsa.__file__).parent.glob("*.mu")):
+            py = built(mu)
+            z.write(py, f"pydsa/__pycache__/{py.name}")

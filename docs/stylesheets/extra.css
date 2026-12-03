@@ -61,6 +61,20 @@
   background: var(--md-code-bg-color); border: 0; border-radius: .1rem; padding: .3em .5em;
 }
 .mu-pg-status { flex: 1; color: var(--md-default-fg-color--light); }
+/* While Python loads: a bar of the bytes downloaded, then, while Python
+   starts and imports mu, which count no bytes, a stripe that moves. */
+.mu-pg-status { display: flex; align-items: center; gap: .6em; min-width: 0; }
+.mu-pg-meter {
+  flex: none; position: relative; overflow: hidden; width: 7rem; height: .25rem;
+  border-radius: .125rem; background: var(--md-default-fg-color--lightest);
+}
+.mu-pg-meter > span {
+  position: absolute; inset: 0 auto 0 0; width: calc(var(--mu-pg-done, 0) * 100%);
+  background: var(--md-accent-fg-color); transition: width .15s;
+}
+.mu-pg-busy .mu-pg-meter > span { width: 30%; animation: mu-pg-busy 1.1s ease-in-out infinite; }
+@keyframes mu-pg-busy { from { left: -30%; } to { left: 100%; } }
+.mu-pg-ready .mu-pg-meter { display: none; }
 .md-typeset .mu-pg-copy { margin: 0; padding: .3em .9em; font-size: .65rem; }
 .md-typeset .mu-pg-copy:disabled { opacity: .4; pointer-events: none; }
 /* The page takes the whole width: no navigation, no table of contents,

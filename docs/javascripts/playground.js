@@ -10,6 +10,17 @@
 
 (function () {
   const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
+  // What Pyodide downloads, asked for at once on opening so that it finds
+  // them in the browser's cache, with each one's size as decoded: jsDelivr
+  // sends them compressed, Content-Length is the compressed size, and a
+  // stream counts decoded bytes. With a new Pyodide, these change.
+  const PYODIDE_FILES = {
+    "pyodide.asm.wasm": 9597892,
+    "python_stdlib.zip": 2545550,
+    "pyodide.asm.mjs": 1250259,
+    "pyodide-lock.json": 119077,
+    "pygments-2.20.0-py3-none-any.whl": 1231151,
+  };
   // asked for with this script's ?v=, the build's hash of their sources
   const HERE = document.currentScript.src;
   const ZIP = new URL("packages.zip" + new URL(HERE).search, HERE).href;
@@ -734,7 +745,51 @@ assert sol.totalScore(5, 5) == 10
 
   update();
 
+  // The status while Python loads: what it is at, and the bar under it.
+  const say = (text, busy) => {
+    $(".mu-pg-say").textContent = text;
+    status.classList.toggle("mu-pg-busy", busy);
+  };
+
+  // Every download at once, counted for the bar: the bytes on the wire so
+  // far, each file's Content-Length times the part of it decoded.
+  const downloads = [];
+  function shown() {
+    const all = downloads.reduce((n, d) => n + d.sent, 0);
+    const got = downloads.reduce((n, d) => n + d.sent * Math.min(1, d.got / (d.whole || Infinity)), 0);
+    if (!all || downloads.some((d) => !d.sent)) return;
+    const mb = (n) => (n / 1e6).toFixed(1);
+    status.style.setProperty("--mu-pg-done", got / all);
+    if (status.classList.contains("mu-pg-busy")) return;
+    say(`Downloading Python: ${mb(got)} of ${mb(all)} MB`, false);
+  }
+  function download(url, whole) {
+    const d = { sent: 0, got: 0, whole };
+    downloads.push(d);
+    return fetch(url).then(async (r) => {
+      if (!r.ok) throw new Error(`${url.split("/").pop().split("?")[0]}: ${r.status}`);
+      d.sent = +r.headers.get("content-length") || 1;
+      // a file sent as it is: its length is its size
+      if (!d.whole && !r.headers.get("content-encoding")) d.whole = d.sent;
+      const reader = r.body.getReader();
+      const chunks = [];
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        d.got += value.length;
+        shown();
+      }
+      d.whole = d.got;
+      shown();
+      return new Blob(chunks);
+    });
+  }
+
   async function boot() {
+    const fetched = Object.entries(PYODIDE_FILES).map(([f, n]) => download(PYODIDE + f, n));
+    const zip = download(ZIP);
+    const source = download(SIDE);
     await new Promise((resolve, reject) => {
       const s = document.createElement("script");
       s.src = PYODIDE + "pyodide.js";
@@ -742,30 +797,29 @@ assert sol.totalScore(5, 5) == 10
       s.onerror = () => reject(new Error("could not load Pyodide"));
       document.head.append(s);
     });
+    await Promise.all([...fetched, zip, source]);
+    performance.mark("mu-pg downloaded");
+    say("Starting Python…", true);
     const py = await loadPyodide({ indexURL: PYODIDE });
-    status.textContent = "Loading mu…";
-    const get = (url) => fetch(url).then((r) => {
-      if (!r.ok) throw new Error(`${url.split("/").pop()}: ${r.status}`);
-      return r;
-    });
-    const [, zip, source] = await Promise.all([
-      py.loadPackage("pygments"),
-      get(ZIP).then((r) => r.arrayBuffer()),
-      get(SIDE).then((r) => r.text()),
-    ]);
-    py.unpackArchive(zip, "zip", { extractDir: "/home/pyodide/mu" });
+    performance.mark("mu-pg python");
+    say("Loading mu and pydsa…", true);
+    await py.loadPackage("pygments");
+    performance.mark("mu-pg pygments");
+    py.unpackArchive(await (await zip).arrayBuffer(), "zip", { extractDir: "/home/pyodide/mu" });
     py.runPython(`import sys; sys.path.insert(0, "/home/pyodide/mu")`);
-    py.runPython(source, { filename: "playground.py" });
+    performance.mark("mu-pg unpacked");
+    py.runPython(await (await source).text(), { filename: "playground.py" });
+    performance.mark("mu-pg ready");
     render = py.globals.get("render");
     runPy = py.globals.get("run");
     runBtn.disabled = false;
-    status.textContent = "";
+    say("", false);
     root.classList.add("mu-pg-ready");
     update();
   }
 
   boot().catch((err) => {
-    status.textContent = `The compiler did not load (${err.message}).`;
+    say(`The compiler did not load (${err.message}).`, false);
     status.classList.add("mu-pg-error");
   });
 })();
