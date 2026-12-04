@@ -665,7 +665,7 @@ mu> filter(0..<10, by=x -> x % 3 == 0)
 
 ### `scan(op, xs)` { #scan data-spec="calls-with-special-meaning" }
 
-The running fold of `xs`, Python's `accumulate`. The operator is any
+The running fold of `xs`, as Python's `accumulate`. The operator is any
 binary operator, written bare, or a function. `type=list` gives a list,
 `initial=v` starts from `v`, and `reverse=True` folds from the right.
 
@@ -684,13 +684,16 @@ mu> scan(+, [1, 2, 3], reverse=True, type=list)
 
 `scan` undone. You get the first item, then `op(item, the item before it)`
 for every item after that. It takes the same arguments as `scan`. So
-`diff(-, scan(+, xs))` gives you `xs` back.
+`diff(-, scan(+, xs))` gives you `xs` back. `initial=v` is the item
+before the first, as in `scan`, so the first item is `op(xs[0], v)`.
 
 ```mu-session
 mu> diff(-, [1, 3, 6, 10], type=list)
 [1, 2, 3, 4]
 mu> diff(>, [1, 3, 5, 4, 6], type=list)
 [1, True, True, False, True]
+mu> diff(>, [1, 3, 5, 4, 6], initial=-inf, type=list)
+[True, True, True, False, True]
 ```
 
 ### `ceil(a / b)`, `floor(a / b)` { #ceil-floor data-spec="calls-with-special-meaning" }

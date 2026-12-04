@@ -921,35 +921,40 @@ def test_filter_by_is_the_items_the_predicate_holds_for():
 def test_scan_reverse_folds_from_the_right():
     """`scan(max, xs, reverse=True)` is the running max of every suffix."""
     src = "def f(xs: [int]) -> [int]\n  scan(max, xs, reverse=True)\n"
-    assert "reversed(list(accumulate(xs[::-1], max)))" in transpile(src)
-    src = "def f(xs: [int]) -> [int]\n  scan(+, xs, reverse=True, type=list)\n"
-    assert "list(accumulate(xs[::-1]))[::-1]" in transpile(src)
+    assert "return _scan(max, xs, reverse=True)" in transpile(src)
+    assert run_line("scan(max, xs, reverse=true, type=list)", [1, 3, 2]) == [3, 3, 2]
+    assert run_line("scan(+, xs, reverse=true, type=list)", [1, 2, 3]) == [6, 5, 3]
     src = "def f(xs: [int]) -> [int]\n  scan(max, xs)\n"
-    assert "accumulate(xs, max)" in transpile(src)
+    assert "return _scan(max, xs)" in transpile(src)
 
 
 def test_scan_type_builds_a_list_or_a_tuple():
     """`type=list` or `type=tuple` builds the scan; with no type it is an iterator."""
     src = "def f(xs: [int]) -> [int]\n  scan(min, xs, type=list)\n"
-    assert "list(accumulate(xs, min))" in transpile(src)
+    assert "return list(_scan(min, xs))" in transpile(src)
     src = "def f(xs: [int]) -> [int]\n  scan(min, xs, reverse=true, type=tuple)\n"
-    assert "tuple(accumulate(xs[::-1], min))[::-1]" in transpile(src)
+    assert "return tuple(_scan(min, xs, reverse=True))" in transpile(src)
     src = "def f(xs: [int]) -> [int]\n  scan(min, xs, type=none)\n"
-    assert "return accumulate(xs, min)" in transpile(src)
+    assert "return _scan(min, xs)" in transpile(src)
 
 
 def test_scan_initial_starts_the_fold():
-    """`initial=v` is accumulate's own: the scan starts at v, one item longer.
-    From the right, the v lands at the end once the list is flipped back."""
+    """`initial=v` is the start of the fold, written out first: one item
+    longer. From the right, the v lands at the end once read left to right."""
     src = "def f(xs: [int]) -> [int]\n  scan(max, xs, initial=0, type=list)\n"
-    assert "list(accumulate(xs, max, initial=0))" in transpile(src)
-    src = "def f(xs: [int]) -> [int]\n  scan(+, xs, initial=0)\n"
-    assert "return accumulate(xs, initial=0)" in transpile(src)
-    src = "def f(xs: [int]) -> [int]\n  scan(max, xs, reverse=true, initial=0, type=list)\n"
-    assert "list(accumulate(xs[::-1], max, initial=0))[::-1]" in transpile(src)
-    ns = {}
-    exec(transpile(src), ns)
-    assert ns["f"]([1, 3, 2]) == [3, 3, 2, 0]
+    assert "return list(_scan(max, xs, initial=0))" in transpile(src)
+    assert run_line("scan(+, xs, initial=10, type=list)", [1, 2, 3]) == [10, 11, 13, 16]
+    assert run_line("scan(max, xs, reverse=true, initial=0, type=list)", [1, 3, 2]) == [3, 3, 2, 0]
+    assert run_line("scan(+, xs, initial=5, type=list)", []) == [5]
+    assert run_line("scan(+, xs, type=list)", []) == []
+
+
+@pytest.mark.parametrize("fn", SCANS)
+def test_scan_and_diff_from_the_right_take_an_iterator(fn):
+    """reverse=true on the result of another scan or diff with no type: the
+    helper makes a list of it before it flips it."""
+    line = f"{fn}(+, scan(+, xs), reverse=true, type=list)"
+    assert run_line(line, [1, 2, 3]) == run_line(line.replace("scan(+, xs)", "scan(+, xs, type=list)"), [1, 2, 3])
 
 
 def run_line(line, xs):
@@ -965,21 +970,23 @@ def run_line(line, xs):
         # the examples of more-itertools' difference, which diff follows
         ("diff(-, xs, type=list)", [0, 1, 3, 6, 10], [0, 1, 2, 3, 4]),
         ("diff(//, xs, type=list)", [1, 2, 6, 24, 120], [1, 2, 3, 4, 5]),
-        # initial=v is the first item, in place of xs[0]: the same length
-        ("diff(-, xs, initial=10, type=list)", [10, 11, 13, 16], [10, 1, 2, 3]),
-        ("diff(>, xs, initial=true, type=list)", [1, 3, 5, 4, 6], [True, True, True, False, True]),
-        ("diff(>, xs, initial=true, reverse=true, type=list)", [6, 4, 5, 3, 1], [True, False, True, True, True]),
+        # initial=v is the item before xs[0]: op(xs[0], v) first, the same length
+        ("diff(-, xs, initial=10, type=list)", [10, 11, 13, 16], [0, 1, 2, 3]),
+        ("diff(-, xs, initial=0, type=list)", [1, 3, 6], [1, 2, 3]),
+        ("diff(>, xs, initial=-inf, type=list)", [1, 3, 5, 4, 6], [True, True, True, False, True]),
+        # from the right, v is the item after the last
+        ("diff(>, xs, initial=-inf, reverse=true, type=list)", [6, 4, 5, 3, 1], [True, False, True, True, True]),
         # op gets the item first and the item before it second
         ("diff(>, xs, type=list)", [1, 3, 5, 4, 6], [1, True, True, False, True]),
         ("diff(-, xs, reverse=true, type=list)", [10, 6, 3, 1], [4, 3, 2, 1]),
         ("diff(-, xs, type=list)", [], []),
-        ("diff(-, xs, initial=0, type=list)", [5], [0]),
+        ("diff(-, xs, initial=0, type=list)", [5], [5]),
         ("diff(-, xs, initial=0, type=list)", [], []),
     ],
 )
 def test_diff_is_the_first_item_then_op_of_each_item_and_the_one_before(line, xs, want):
     """`diff(op, xs)` is A, op(B, A), op(C, B), ...: more-itertools'
-    difference. initial=v is the first item in place of A."""
+    difference. initial=v is the item before A: op(A, v) in place of A."""
     assert run_line(line, xs) == want
 
 
@@ -994,8 +1001,7 @@ def test_scan_and_diff_take_every_bare_operator(op):
     """Lockstep: an operator scan takes, diff takes, as the same function."""
     for fn in SCANS:
         out = transpile(f"def f(xs: [int]) -> [int]\n  {fn}({op}, xs, type=list)\n")
-        if (fn, op) != ("scan", "+"):  # accumulate adds by default
-            assert f"operator.{OPERATOR_ARGS[op]}" in out
+        assert f"operator.{OPERATOR_ARGS[op]}" in out
 
 
 def test_scan_and_diff_take_the_same_keywords():
@@ -1030,18 +1036,24 @@ INVERSES = [
 @pytest.mark.parametrize("initial", [False, True])
 def test_diff_undoes_scan_with_the_same_keywords(op, inv, xs, both, reverse, initial):
     """Lockstep: with the same keywords on both, diff(inv, scan(op, xs)) is
-    xs, and scan(op, diff(inv, xs)) is xs. initial=v is the first item on
-    both: a scan with initial=5 starts at 5, and a diff with initial=5
-    gives 5 back as its first item, so the first order is xs with the 5 at
-    its start (its end from the right). In the second order, a diff with
-    initial=xs[0] gives xs[0] in its own place: xs[-1] from the right."""
+    xs, and scan(op, diff(inv, xs)) is xs. initial=v means the same on
+    both, the value before the first item: a scan with initial=5 gives 5
+    and then the running values, and a diff with initial=5 turns those
+    running values back into xs. From the right, the 5 is at the end."""
     kw = ", type=list" + (", reverse=true" if reverse else "")
-    start = (", initial=" + ("xs[-1]" if reverse else "xs[0]")) if initial else ""
-    there = f", initial=5{kw}" if initial else kw
-    want = (xs + [5] if reverse else [5] + xs) if initial else xs
-    assert run_line(f"diff({inv}, scan({op}, xs{there}){there})", xs) == want
+    if not initial:
+        assert run_line(f"diff({inv}, scan({op}, xs{kw}){kw})", xs) == xs
+        if both:
+            assert run_line(f"scan({op}, diff({inv}, xs{kw}){kw})", xs) == xs
+        return
+    kw = ", initial=5" + kw
+    folded = run_line(f"scan({op}, xs{kw})", xs)
+    assert folded == ([*folded[:-1], 5] if reverse else [5, *folded[1:]])
+    running = folded[:-1] if reverse else folded[1:]
+    assert run_line(f"diff({inv}, xs{kw})", running) == xs
     if both:
-        assert run_line(f"scan({op}, diff({inv}, xs{start}{kw}){kw})", xs) == xs
+        want = [*xs, 5] if reverse else [5, *xs]
+        assert run_line(f"scan({op}, diff({inv}, xs{kw}){kw})", xs) == want
 
 
 def test_scan_and_diff_have_the_same_documented_form():

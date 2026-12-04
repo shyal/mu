@@ -45,6 +45,7 @@ RUNTIME = {
     "cache": runtime_helper(runtime.cache),
     "deep": runtime_helper(runtime.deep, imports=("import threading",)),
     "_by": runtime_helper(runtime._by),
+    "_scan": runtime_helper(runtime._scan),
     "_diff": runtime_helper(runtime._diff),
     "_is": runtime_helper(runtime._is),
     "_each": runtime_helper(runtime._each, deps=("_by",)),

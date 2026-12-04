@@ -4,7 +4,8 @@ The transpiler pastes the source of each helper a mu file uses into its
 Python (RUNTIME in helpers.py reads it from here), so each one stands
 alone: nothing from the rest of mulang, and only the imports RUNTIME
 lists for it. The comment above a helper is its one-line description in
-the IDE.
+the IDE. diff undoes scan: `diff(-, scan(+, xs))` is xs. initial means
+the same on both: the value before the first item.
 """
 
 import threading
@@ -87,14 +88,38 @@ def _by(key):
     return key if callable(key) else key.__getitem__
 
 
-# diff(op, xs): the first item, or initial, then op(item, the item before it).
-def _diff(op, xs, initial=None):
+# scan(op, xs): the running fold; initial is the start, written out first.
+def _scan(op, xs, initial=None, reverse=False):
+    if reverse:  # fold from the right, then read the result left to right
+        yield from reversed(list(_scan(op, list(xs)[::-1], initial)))
+        return
     it = iter(xs)
-    for prev in it:  # the first item; the loop under it takes the rest
-        yield prev if initial is None else initial
-        for x in it:
-            yield op(x, prev)
-            prev = x
+    if initial is None:
+        for initial in it:  # no initial: the first item is the start
+            break
+        else:
+            return  # no items
+    total = initial
+    yield total  # the start is written out: initial makes it one item longer
+    for x in it:
+        total = op(total, x)
+        yield total
+
+
+# diff(op, xs): op(item, the item before it); initial is the item before the first.
+def _diff(op, xs, initial=None, reverse=False):
+    if reverse:  # from the right, then read the result left to right
+        yield from reversed(list(_diff(op, list(xs)[::-1], initial)))
+        return
+    it = iter(xs)
+    if initial is None:
+        for initial in it:  # no initial: the first item is written out as it is
+            yield initial
+            break
+    prev = initial
+    for x in it:
+        yield op(x, prev)
+        prev = x
 
 
 # x is f: a function applied to x, anything else the identity test.

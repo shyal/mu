@@ -80,7 +80,7 @@ FORMS = {
         "  # scan undone: the first item, then op(item, the item before it)",
         "diff(-, xs)                      # the first item, then each item minus the one before",
         "diff(>, xs, type=list)           # the first item, then is each item larger than the one before",
-        "diff(>, xs, initial=True)        # True in place of the first item: the same length",
+        "diff(>, xs, initial=-inf)        # -inf is the item before the first: the same length",
         "diff(-, xs, reverse=True)        # from the right end: each item minus the one after",
     ],
     "sort": ["sort(xs, by=None, reverse=False)  # a new sorted list; by gives the key of an item"],

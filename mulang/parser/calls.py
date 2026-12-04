@@ -118,9 +118,9 @@ class Calls:
 
     def fold_call(self, fn, args, kw):
         """scan(op, xs) and diff(op, xs), with type=, initial= and reverse=.
-        One parse for both, so the two take the same arguments. scan is
-        accumulate; diff is its inverse, the first item and then op(item,
-        the item before it): `diff(-, scan(+, xs))` is xs."""
+        One parse for both, so the two take the same arguments. This only
+        checks the arguments and names the helper: what scan and diff do,
+        initial= and reverse= included, is in _scan and _diff in RUNTIME."""
         line = self.peek()[2]
         if len(args) != 2:
             raise MuError(f"line {line}: {fn} takes an operator and an iterable: {fn}(+, xs)")
@@ -131,29 +131,16 @@ class Calls:
                 f" {', '.join(k + '=' for k in SCAN_KEYWORDS)}"
             )
         op, xs = args
-        if op in OPERATOR_ARGS and not (fn == "scan" and op == "+"):  # + is accumulate's own
+        if op in OPERATOR_ARGS:
             self.need("import operator")
             op = f"operator.{OPERATOR_ARGS[op]}"
+        self.need(helper=f"_{fn}")
+        tail = f", initial={kw['initial']}" if kw.get("initial") else ""
+        if kw.get("reverse") == "True":
+            tail += ", reverse=True"
+        call = f"_{fn}({op}, {xs}{tail})"
         # type=list or type=tuple builds the result; with no type it is an iterator
         kind = kw.get("type", "None")
-        # initial=v is the first item: scan starts at v, one item longer;
-        # diff gives v in place of xs[0], the same length
-        start = kw.get("initial")
-        if fn == "scan":
-            self.need("from itertools import accumulate")
-            head = "accumulate("
-            tail = (f", {op}" if op != "+" else "") + (f", initial={start}" if start else "")
-        else:
-            self.need(helper="_diff")
-            head = f"_diff({op}, "
-            tail = f", initial={start}" if start else ""
-        if kw.get("reverse") == "True":
-            # from the right: run on the reversed list, then flip it back
-            call = f"{head}{xs}[::-1]{tail})"
-            if kind == "None":
-                return Py(f"reversed(list({call}))")
-            return Py(f"{kind}({call})[::-1]")
-        call = f"{head}{xs}{tail})"
         return Py(call if kind == "None" else f"{kind}({call})")
 
     def special(self, fn, args, kwargs):

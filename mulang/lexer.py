@@ -3,7 +3,7 @@
 import re
 
 
-VERSION = "0.23"
+VERSION = "0.24"
 
 KEYWORDS = {"from", "in", "not", "and", "or", "if", "else", "is", "as"}
 # names that stay Python's `is`, the identity test, on the right of `is`
