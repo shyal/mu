@@ -292,7 +292,7 @@ def test_every_form_the_transpiler_rewrites_is_documented():
 
     import mulang
 
-    src = inspect.getsource(mulang)
+    src = inspect.getsource(mulang.parser.calls)
     body = src[src.index("    def special(self") :]
     body = body[: body.index("\n    def ", 1)]
     named = set(re.findall(r'fn == "(\w+)"', body))

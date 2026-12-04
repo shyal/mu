@@ -27,10 +27,7 @@ import io
 import re
 import tokenize
 
-try:
-    from . import HELPERS, transpile
-except ImportError:  # the one-file build (mulang.py beside this file)
-    from mulang import HELPERS, transpile
+from . import HELPERS, transpile
 
 MARK = "MU_COMMENT_{}()"
 MARK_LINE = re.compile(r"^(\s*)MU_COMMENT_(\d+)\(\)\s*$")

@@ -11,3 +11,4 @@ CLAUDE.md
 vscode/node_modules/
 vscode/package-lock.json
 site/
+.claude/

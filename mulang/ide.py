@@ -938,9 +938,9 @@ def primes(req):
     plain = {(n, v.col): v for k, v, n in mulang.tokenize(text) if k == "STR"}
     words = mulang.KEYWORDS | mulang.STATEMENT_WORDS
     out = []
-    for line, col in sorted(p.primes):
+    for line, col in sorted(p.cursor.primes):
         end = col + len(plain[(line, col)])
-        for kind, val, n in mulang.tokenize(text, p.primes):
+        for kind, val, n in mulang.tokenize(text, p.cursor.primes):
             if n != line or not isinstance(val, mulang.Col) or not col <= val.col < end:
                 continue
             if kind == "NAME":

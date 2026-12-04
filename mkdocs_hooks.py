@@ -123,7 +123,8 @@ def sources():
     yield from sorted((docs / "javascripts").glob("playground.*"))
     for module in (mulang, pydsa):
         package = Path(module.__file__).parent
-        yield from sorted([*package.glob("*.py"), *package.glob("*.mu")])
+        files = [*package.rglob("*.py"), *package.rglob("*.mu")]
+        yield from sorted(f for f in files if "__pycache__" not in f.parts)
 
 
 def on_config(config):
@@ -211,8 +212,9 @@ def on_post_build(config, **kwargs):
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for module in (mulang, pydsa):
             package = Path(module.__file__).parent
-            for f in sorted([*package.glob("*.py"), *package.glob("*.mu")]):
-                z.write(f, f"{package.name}/{f.name}")
+            for f in sorted([*package.rglob("*.py"), *package.rglob("*.mu")]):
+                if "__pycache__" not in f.parts:  # subpackages too: mulang/parser/
+                    z.write(f, f"{package.name}/{f.relative_to(package)}")
         for mu in sorted(Path(pydsa.__file__).parent.glob("*.mu")):
             py = built(mu)
             z.write(py, f"pydsa/__pycache__/{py.name}")
